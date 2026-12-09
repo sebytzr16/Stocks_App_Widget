@@ -5,11 +5,17 @@ Finance's public, undocumented endpoints; the app is not affiliated with or endo
 
 ## Endpoints used
 
-All requests are HTTPS to `query1.finance.yahoo.com` or `query2.finance.yahoo.com`:
+All requests are HTTPS to Yahoo hosts:
 - `v8/finance/chart/<symbol>?range=…&interval=…&includePrePost=…` — quotes, history, sparklines
 - `v1/finance/search?q=…` — symbol search (`quotesCount`) and news headlines (`newsCount`)
 - `v1/finance/screener/predefined/saved?scrIds=…&count=…&region=…` — gainers, losers, most active
 - `v1/finance/trending/<region>` — trending symbols
+- `rss/2.0/headline?s=…&region=…&lang=…` on `feeds.finance.yahoo.com` — RSS news headlines
+- `fc.yahoo.com` — collects Yahoo cookies (its 404 is the normal answer)
+- `v1/test/getcrumb` — the crumb token for the cookie-gated endpoint
+- `v10/finance/quoteSummary/<symbol>?modules=…&crumb=…` — fundamentals cards, key stats, company
+  profile and the other detail cards
+- `media.zenfs.com` and `s.yimg.com` — news thumbnails
 
 ## What is sent
 
@@ -27,8 +33,9 @@ leave the device; totals are computed locally.
   The project owner should re-read Yahoo's current terms before every store submission.
 - Data may be delayed, incomplete or wrong. The UI labels the source and last update and never
   shows a missing value as zero.
-- News headlines link out to the publisher's page in the browser. The app does not rehost
-  articles, images or thumbnails; publisher names are shown with each headline.
+- News headlines link out to the publisher's page in the browser. Thumbnails are downloaded from
+  Yahoo's `media.zenfs.com` and `s.yimg.com` hosts and shown with a headline; the app does not
+  rehost articles or images. Publisher names are shown with each headline.
 
 ## Fallback when blocked
 

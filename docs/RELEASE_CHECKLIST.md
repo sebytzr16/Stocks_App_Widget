@@ -1,6 +1,6 @@
 # Release checklist
 
-Current package `io.github.sebytzr16.stockwidget`, versionCode 4 / versionName 1.1.2,
+Current package `io.github.sebytzr16.stockwidget`, versionCode 6 / versionName 2.1.0,
 targetSdk 36, minSdk 26, MIT licensed (LICENSE), no proprietary dependencies.
 
 ## Every release
@@ -13,6 +13,8 @@ targetSdk 36, minSdk 26, MIT licensed (LICENSE), no proprietary dependencies.
 
 ## Google Play (owner account)
 
+- [ ] Follow [PLAY_STORE.md](PLAY_STORE.md) for the account, signing, app content, listing and
+      release-order steps in Play Console.
 - [ ] Upload an AAB; Play requires targetSdk 36 for new apps/updates from Aug 2026.
 - [ ] Data safety form: the developer collects and shares no data; no analytics, ads or crash
       reporting. The app sends only market symbols to Yahoo over HTTPS. If Play treats the Yahoo

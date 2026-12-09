@@ -17,3 +17,6 @@ local.properties
 keystore.properties
 *.jks
 *.keystore
+
+# Store upload kits (signed bundle, listing copies)
+/store-upload/
