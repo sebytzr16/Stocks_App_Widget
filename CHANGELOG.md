@@ -9,8 +9,9 @@
 - Market movers bar: a switch button to flip between gainers, losers and most active, with a subtle animation; mover chips have a faint outline.
 - Stock detail: a clearer 1W / 1M / 3M / YTD / 1Y performance strip (tap a period to open that chart range), compact key statistics with section headings, and range chips that fit on one row.
 - News feed: your watchlist chips scroll like the index ticker, at the same speed, with coloured percent pills.
-- Portfolio: performance chart with markers, Today and Total return side by side, holding contributions, clearer return labels when there is not enough history yet, and a cleaner alerts card.
+- Portfolio: performance chart with markers, Today and Total return side by side, holding contributions, clearer return labels when there is not enough history yet, a cleaner alerts card, and compact holding cards with an allocation bar.
 - Alerts: alerts already reached are marked as reached; editing and deleting are clearer and work better with screen readers.
+- Consistent, slightly wider side margins on every screen.
 - Light theme: white cards with outlines; dark theme: outlines on pure black.
 - Security and reliability hardening, and many small layout fixes.
 - Existing data and widgets are kept.

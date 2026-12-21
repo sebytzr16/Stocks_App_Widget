@@ -1,5 +1,6 @@
 package io.github.sebytzr16.stockwidget.ui.news
 
+import io.github.sebytzr16.stockwidget.ui.components.ScreenGutter
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -36,7 +37,7 @@ fun NewsSectionContent(
         Text(
             stringResource(R.string.news),
             style = MaterialTheme.typography.titleSmall,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+            modifier = Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp),
         )
         when (news) {
             NewsLoad.Loading -> LinearProgressIndicator(Modifier.fillMaxWidth().padding(20.dp))
@@ -45,7 +46,7 @@ fun NewsSectionContent(
                     stringResource(R.string.news_failed),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = ScreenGutter, vertical = 8.dp),
                 )
                 if (onRetry != null) {
                     TextButton(onClick = onRetry, modifier = Modifier.padding(horizontal = 8.dp)) {
@@ -59,13 +60,13 @@ fun NewsSectionContent(
                         stringResource(R.string.news_none),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = ScreenGutter, vertical = 8.dp),
                     )
                 } else {
                     NewsCategoryChips(
                         selected = selected,
                         onToggle = { category -> selectedNames = selected.toggled(category).joinToString(",") { it.name } },
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                        modifier = Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp),
                     )
                     val shown = NewsFeed.filter(news.items, selected)
                     if (shown.isEmpty()) {
@@ -73,11 +74,11 @@ fun NewsSectionContent(
                             stringResource(R.string.feed_filter_empty),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(horizontal = ScreenGutter, vertical = 8.dp),
                         )
                     }
                     shown.forEachIndexed { i, item ->
-                        if (i > 0) Box(Modifier.padding(horizontal = 20.dp)) { RowDivider() }
+                        if (i > 0) Box(Modifier.padding(horizontal = ScreenGutter)) { RowDivider() }
                         NewsStoryCard(item, onOpen = { onOpen(item.link) })
                     }
                 }

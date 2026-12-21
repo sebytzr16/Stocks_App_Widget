@@ -1,5 +1,6 @@
 package io.github.sebytzr16.stockwidget.ui.detail
 
+import io.github.sebytzr16.stockwidget.ui.components.ScreenGutter
 import android.content.Context
 import android.os.Build
 import android.text.format.DateFormat
@@ -338,7 +339,7 @@ fun DetailScreen(
                     onRetry = vm::retryChart,
                 )
                 RangePicker(range, vm::setRange)
-                Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(Modifier.padding(horizontal = ScreenGutter), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     // One key-statistics card, then the type-specific fundamentals cards.
                     (news as? NewsLoad.Ready)?.let { ready ->
                         WhyMovingCard(
@@ -395,7 +396,7 @@ fun DetailScreen(
                     stringResource(R.string.disclaimer_short),
                     style = MaterialTheme.typography.labelSmall,
                     color = LocalPalette.current.text3,
-                    modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp),
+                    modifier = Modifier.padding(start = ScreenGutter, end = ScreenGutter, top = 16.dp),
                 )
             }
         }
@@ -529,7 +530,7 @@ private fun Header(d: DetailUi, chart: ChartLoad, range: ChartRange, point: Pric
     val q = d.quote
     val series = (chart as? ChartLoad.Ready)?.series
     val prices = remember(series, adjustedPrices) { series?.chartPrices(adjustedPrices) }
-    Column(Modifier.padding(horizontal = 20.dp)) {
+    Column(Modifier.padding(horizontal = ScreenGutter)) {
         Text(d.subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(d.source, style = MaterialTheme.typography.labelSmall, color = LocalPalette.current.text3, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (q == null) {
@@ -781,7 +782,7 @@ private fun ChartSection(
     // Reserve one line even on the first load, on error and with fewer than two points.
     val labelStyle = MaterialTheme.typography.labelSmall
     val lineHeight = with(LocalDensity.current) { labelStyle.lineHeight.toDp() }
-    StateCrossfade(labels, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).height(lineHeight)) { ticks ->
+    StateCrossfade(labels, Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 4.dp).height(lineHeight)) { ticks ->
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             ticks.forEach { label ->
                 Text(label, style = labelStyle, color = text3, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -809,7 +810,7 @@ private fun RangePicker(selected: ChartRange, onPick: (ChartRange) -> Unit) {
     val x by animateFloatAsState(target?.first ?: 0f, Motion.gentle(reduced), label = "rangeX")
     val w by animateFloatAsState(target?.second ?: 0f, Motion.gentle(reduced), label = "rangeW")
     Row(
-        Modifier.widthIn(max = 600.dp).fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).selectableGroup()
+        Modifier.widthIn(max = 600.dp).fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 6.dp).selectableGroup()
             .drawBehind {
                 if (target != null && w > 0f) {
                     drawRoundRect(indicator, Offset(x, 0f), Size(w, size.height), CornerRadius(size.height / 2f))

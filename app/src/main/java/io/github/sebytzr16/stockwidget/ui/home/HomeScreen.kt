@@ -1,5 +1,6 @@
 package io.github.sebytzr16.stockwidget.ui.home
 
+import io.github.sebytzr16.stockwidget.ui.components.ScreenGutter
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
@@ -141,7 +142,7 @@ val SUGGESTIONS = listOf(
     SearchResult("BTC-USD", "Bitcoin", "Crypto", "CRYPTOCURRENCY"),
 )
 
-internal val HomeGutter = 12.dp
+internal val HomeGutter = ScreenGutter
 
 @StringRes
 fun sortLabel(mode: SortMode): Int = when (mode) {
@@ -346,17 +347,6 @@ private fun MarketLine(market: HomeMarket) {
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
-        market.progress?.let { progress ->
-            LinearProgressIndicator(
-                progress = { progress },
-                modifier = Modifier.fillMaxWidth(0.6f).height(2.dp),
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                strokeCap = StrokeCap.Round,
-                gapSize = 0.dp,
-                drawStopIndicator = {},
-            )
-        }
     }
 }
 
@@ -407,7 +397,7 @@ internal fun IndicesStrip(
         enabled = autoScroll,
         onItemClick = { onOpen(it.symbol) },
         modifier = modifier.fillMaxWidth(),
-        height = if (selectedSymbols == null) TickerHeight + 8.dp else TickerHeight,
+        height = if (selectedSymbols == null) TickerHeight + 8.dp else 40.dp,
         contentPadding = PaddingValues(horizontal = HomeGutter, vertical = if (selectedSymbols == null) 4.dp else 0.dp),
         itemWidthFraction = if (selectedSymbols == null) 0.46f else null,
     ) { chip -> IndexCard(chip, selectedSymbols?.contains(chip.symbol)) }

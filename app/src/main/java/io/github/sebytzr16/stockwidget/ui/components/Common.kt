@@ -242,6 +242,8 @@ fun GroupLabel(text: String, modifier: Modifier = Modifier) {
 }
 
 /** Width helper so wide layouts don't stretch content edge to edge. */
+/** Shared side margin for cards and content on every screen. */
+val ScreenGutter = 12.dp
 val ContentMaxWidth = 720.dp
 
 /**

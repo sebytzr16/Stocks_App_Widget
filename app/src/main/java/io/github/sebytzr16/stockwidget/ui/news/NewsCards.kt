@@ -1,5 +1,6 @@
 package io.github.sebytzr16.stockwidget.ui.news
 
+import io.github.sebytzr16.stockwidget.ui.components.ScreenGutter
 import android.content.Context
 import android.graphics.Bitmap
 import android.text.format.DateUtils
@@ -83,7 +84,7 @@ fun NewsStoryCard(item: NewsItem, onOpen: () -> Unit, modifier: Modifier = Modif
     val source = if (item.sourceName.isBlank()) stringResource(R.string.news_source_unknown) else item.sourceName
     Row(
         modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onOpen)
-            .padding(horizontal = 20.dp, vertical = 6.dp),
+            .padding(horizontal = ScreenGutter, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Column(Modifier.weight(1f)) {

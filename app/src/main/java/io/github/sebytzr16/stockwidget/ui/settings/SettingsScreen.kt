@@ -1,5 +1,6 @@
 package io.github.sebytzr16.stockwidget.ui.settings
 
+import io.github.sebytzr16.stockwidget.ui.components.ScreenGutter
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -124,7 +125,7 @@ fun SettingsScreen(
             Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Column(Modifier.widthIn(max = ContentMaxWidth).fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 32.dp)) {
+            Column(Modifier.widthIn(max = ContentMaxWidth).fillMaxWidth().padding(horizontal = ScreenGutter).padding(bottom = 32.dp)) {
                 Group(stringResource(R.string.group_appearance)) {
                     Column(Modifier.padding(16.dp)) {
                         Text(stringResource(R.string.theme), style = MaterialTheme.typography.bodyLarge)

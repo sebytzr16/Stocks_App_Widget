@@ -1,5 +1,6 @@
 package io.github.sebytzr16.stockwidget.ui.detail
 
+import io.github.sebytzr16.stockwidget.ui.components.ScreenGutter
 import android.text.format.DateUtils
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -83,7 +84,7 @@ fun AlertHistoryScreen(vm: AppViewModel, onBack: () -> Unit) {
     ) { padding ->
         Column(
             Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp).padding(bottom = 32.dp),
+                .padding(horizontal = ScreenGutter).padding(bottom = 32.dp),
         ) {
             if (history.isEmpty()) {
                 SectionCard(Modifier.appearOnce()) {

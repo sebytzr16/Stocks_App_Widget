@@ -1,5 +1,6 @@
 package io.github.sebytzr16.stockwidget.ui.settings
 
+import io.github.sebytzr16.stockwidget.ui.components.ScreenGutter
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.clickable
@@ -70,7 +71,7 @@ fun LicensesScreen(onBack: () -> Unit) {
             Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Column(Modifier.widthIn(max = ContentMaxWidth).fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 32.dp)) {
+            Column(Modifier.widthIn(max = ContentMaxWidth).fillMaxWidth().padding(horizontal = ScreenGutter).padding(bottom = 32.dp)) {
                 GroupLabel(stringResource(R.string.licenses_app_group))
                 Surface(shape = RoundedCornerShape(22.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
                     Column {

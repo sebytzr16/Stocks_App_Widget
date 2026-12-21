@@ -1,5 +1,6 @@
 package io.github.sebytzr16.stockwidget.ui.tools
 
+import io.github.sebytzr16.stockwidget.ui.components.ScreenGutter
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -55,7 +56,7 @@ fun ToolsPage(padding: PaddingValues, content: @Composable ColumnScope.() -> Uni
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Column(
-            Modifier.widthIn(max = ContentMaxWidth).fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 32.dp),
+            Modifier.widthIn(max = ContentMaxWidth).fillMaxWidth().padding(horizontal = ScreenGutter).padding(bottom = 32.dp),
             content = content,
         )
     }

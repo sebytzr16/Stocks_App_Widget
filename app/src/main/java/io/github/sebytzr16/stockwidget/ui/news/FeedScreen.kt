@@ -1,5 +1,6 @@
 package io.github.sebytzr16.stockwidget.ui.news
 
+import io.github.sebytzr16.stockwidget.ui.components.ScreenGutter
 import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -140,7 +141,7 @@ fun FeedScreen(vm: AppViewModel, onBack: () -> Unit) {
                         NewsCategoryChips(
                             selected = categories,
                             onToggle = { category -> categoryNames = categories.toggled(category).joinToString(",") { it.name } },
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                            modifier = Modifier.padding(start = ScreenGutter, end = ScreenGutter, top = 0.dp, bottom = 2.dp),
                         )
                     }
                     if (feed.totalSymbols > feed.symbols.size) item("symbol-limit") {
@@ -148,7 +149,7 @@ fun FeedScreen(vm: AppViewModel, onBack: () -> Unit) {
                             stringResource(R.string.feed_symbol_limit, feed.symbols.size, feed.totalSymbols),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
+                            modifier = Modifier.padding(horizontal = ScreenGutter, vertical = 2.dp),
                         )
                     }
                     if (feed.symbols.isNotEmpty()) item("symbols") {
@@ -186,7 +187,7 @@ fun FeedScreen(vm: AppViewModel, onBack: () -> Unit) {
                             ),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(horizontal = ScreenGutter, vertical = 8.dp),
                         )
                         TextButton(onClick = { vm.loadFeed(force = true) }, modifier = Modifier.padding(horizontal = 8.dp)) {
                             Text(stringResource(R.string.retry))

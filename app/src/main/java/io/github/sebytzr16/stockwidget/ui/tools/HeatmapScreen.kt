@@ -1,5 +1,6 @@
 package io.github.sebytzr16.stockwidget.ui.tools
 
+import io.github.sebytzr16.stockwidget.ui.components.ScreenGutter
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -124,7 +125,7 @@ fun HeatmapScreen(vm: AppViewModel, onOpen: (String) -> Unit, onBack: () -> Unit
                 ),
                 selected = scope,
                 onSelect = { scope = it },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 4.dp),
             )
             Text(
                 stringResource(
@@ -136,9 +137,9 @@ fun HeatmapScreen(vm: AppViewModel, onOpen: (String) -> Unit, onBack: () -> Unit
                 ),
                 style = MaterialTheme.typography.labelSmall,
                 color = LocalPalette.current.text3,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                modifier = Modifier.padding(horizontal = ScreenGutter, vertical = 4.dp),
             )
-            HeatmapLegend(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
+            HeatmapLegend(Modifier.fillMaxWidth().padding(horizontal = ScreenGutter, vertical = 4.dp))
             if (entries.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(

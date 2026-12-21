@@ -1,5 +1,6 @@
 package io.github.sebytzr16.stockwidget.ui.search
 
+import io.github.sebytzr16.stockwidget.ui.components.ScreenGutter
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -104,10 +105,10 @@ fun SearchScreen(vm: AppViewModel, onBack: () -> Unit, onOpen: (String) -> Unit)
         },
     ) { padding ->
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 24.dp)) {
-            if (ui.loading) item(key = "progress") { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) }
+            if (ui.loading) item(key = "progress") { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = ScreenGutter)) }
             when {
                 query.isBlank() -> item(key = "popular") {
-                    Column(Modifier.padding(horizontal = 16.dp)) {
+                    Column(Modifier.padding(horizontal = ScreenGutter)) {
                         Text(
                             stringResource(R.string.popular),
                             style = MaterialTheme.typography.labelMedium,
@@ -119,7 +120,7 @@ fun SearchScreen(vm: AppViewModel, onBack: () -> Unit, onOpen: (String) -> Unit)
                 }
                 ui.failed -> item(key = "offline") {
                     androidx.compose.foundation.layout.Box(
-                        Modifier.fillParentMaxSize().padding(horizontal = 16.dp),
+                        Modifier.fillParentMaxSize().padding(horizontal = ScreenGutter),
                         contentAlignment = Alignment.Center,
                     ) {
                         Message(
@@ -131,7 +132,7 @@ fun SearchScreen(vm: AppViewModel, onBack: () -> Unit, onOpen: (String) -> Unit)
                 }
                 !ui.loading && ui.query.isNotEmpty() && ui.results.isEmpty() -> item(key = "none") {
                     androidx.compose.foundation.layout.Box(
-                        Modifier.fillParentMaxSize().padding(horizontal = 16.dp),
+                        Modifier.fillParentMaxSize().padding(horizontal = ScreenGutter),
                         contentAlignment = Alignment.Center,
                     ) {
                         Message(stringResource(R.string.search_none_title, ui.query), stringResource(R.string.search_none_text))
@@ -163,7 +164,7 @@ private fun ResultRow(result: SearchResult, added: Boolean, onAdd: () -> Unit, o
                 onOpen()
             }
             .heightIn(min = 48.dp)
-            .padding(start = 20.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+            .padding(start = ScreenGutter, end = 12.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {

@@ -1,5 +1,6 @@
 package io.github.sebytzr16.stockwidget.ui.portfolio
 
+import io.github.sebytzr16.stockwidget.ui.components.ScreenGutter
 import android.text.format.DateUtils
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
@@ -299,7 +300,7 @@ fun PortfolioScreen(
     ) { padding ->
         LazyColumn(
             Modifier.padding(padding).fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp),
+            contentPadding = PaddingValues(start = ScreenGutter, end = ScreenGutter, top = 4.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "summary") { SummaryCard(summary, mask, ledgerUnavailable) }
@@ -1486,25 +1487,32 @@ private fun HoldingRow(
         color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = modifier.fillMaxWidth().pressScale(source),
     ) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(displaySymbol(holding.symbol), style = MaterialTheme.typography.titleSmall, maxLines = 1)
+        Box(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        Privacy.quantity(holding.quantity.toDouble(), mask) + " · " +
-                            Privacy.money(holding.averageCost?.toDouble(), holding.currency, enabled = mask),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        displaySymbol(holding.symbol),
+                        style = MaterialTheme.typography.titleMedium,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
-                }
-                Column(horizontalAlignment = Alignment.End) {
                     AnimatedNumber(
                         Privacy.money(holding.marketValue?.toDouble(), home, enabled = mask),
                         style = MaterialTheme.typography.bodyLarge,
                         maxLines = 1,
                         modifier = Modifier.priceFlashBackground(valueFlash, 6.dp),
+                    )
+                    Spacer(Modifier.width(28.dp))
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        Privacy.quantity(holding.quantity.toDouble(), mask) + " · " +
+                            Privacy.money(holding.averageCost?.toDouble(), holding.currency, enabled = mask),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
                     val gain = holding.unrealized
                     val percent = returnPercent(gain, holding.costBasis)
@@ -1521,28 +1529,51 @@ private fun HoldingRow(
                         },
                         maxLines = 1,
                     )
+                    Spacer(Modifier.width(28.dp))
                 }
-                IconButton(onClick = { haptics.tap(); onActions() }) {
-                    AppIcon(R.drawable.ic_more_vert, stringResource(R.string.portfolio_position_actions))
-                }
-            }
-            Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.padding(top = 6.dp).heightIn(min = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val fraction = if (mask) 0f else
+                        ((holding.allocationPercent?.toDouble() ?: 0.0) / 100.0).toFloat().coerceIn(0f, 1f)
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                    ) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth(fraction)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(MaterialTheme.colorScheme.primary),
+                        )
+                    }
                     Text(
-                        stringResource(R.string.portfolio_allocation_percent) + " " +
-                            Privacy.percent(holding.allocationPercent?.toDouble(), signed = false, enabled = mask),
+                        Privacy.percent(holding.allocationPercent?.toDouble(), signed = false, enabled = mask),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
                     )
-                    InfoTerm("allocation")
+                    Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) { InfoTerm("allocation") }
+                    if (holding.containsEstimates) {
+                        Text(stringResource(R.string.position_estimated), style = MaterialTheme.typography.labelSmall, color = LocalPalette.current.text3)
+                        Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) { InfoTerm("estimate") }
+                    }
+                    if (holding.hasInconsistency) {
+                        Text(stringResource(R.string.position_needs_review), style = MaterialTheme.typography.labelSmall, color = LocalPalette.current.text3)
+                    }
                 }
-                if (holding.containsEstimates) {
-                    Text(stringResource(R.string.position_estimated), style = MaterialTheme.typography.labelSmall, color = LocalPalette.current.text3)
-                    InfoTerm("estimate")
-                }
-                if (holding.hasInconsistency) {
-                    Text(stringResource(R.string.position_needs_review), style = MaterialTheme.typography.labelSmall, color = LocalPalette.current.text3)
-                }
+            }
+            IconButton(
+                onClick = { haptics.tap(); onActions() },
+                modifier = Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = 2.dp).size(40.dp),
+            ) {
+                AppIcon(R.drawable.ic_more_vert, stringResource(R.string.portfolio_position_actions), Modifier.size(24.dp))
             }
         }
     }

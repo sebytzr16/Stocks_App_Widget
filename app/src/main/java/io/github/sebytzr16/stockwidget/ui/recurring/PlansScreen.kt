@@ -1,5 +1,6 @@
 package io.github.sebytzr16.stockwidget.ui.recurring
 
+import io.github.sebytzr16.stockwidget.ui.components.ScreenGutter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -70,7 +71,7 @@ fun PlansScreen(repo: Repository, onBack: () -> Unit, onOpenInbox: () -> Unit) {
         )
     }) { padding ->
         LazyColumn(
-            Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp),
+            Modifier.fillMaxSize().padding(padding).padding(horizontal = ScreenGutter),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
