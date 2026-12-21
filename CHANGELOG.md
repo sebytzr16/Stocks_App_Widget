@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.2 — 2026-12-21
+
+- Home rows: the line chart widens into the space freed when only the amount or only the percent shows.
+- Amount-only uses the same tinted pill as the percent; with both shown, amount and pill are smaller.
+
 ## 2.2.1 — 2026-12-21
 
 - Home: watchlist rows appear right away, with no blank gaps on first open or fast scrolling.

@@ -1,0 +1,1 @@
+Home rows: wider line chart when only amount or percent shows, matching pills, and a smaller amount and pill when both show.

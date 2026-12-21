@@ -65,10 +65,12 @@ fun trendColor(up: Boolean): Color = if (up) LocalPalette.current.up else LocalP
 
 /** Shared daily percentage for watchlist prices and news filters. */
 @Composable
-internal fun TrendPercentPill(percent: String, up: Boolean) {
+internal fun TrendPercentPill(percent: String, up: Boolean, compact: Boolean = false) {
     val color = trendColor(up)
-    Box(Modifier.background(color.copy(alpha = 0.16f), RoundedCornerShape(8.dp)).padding(horizontal = 6.dp, vertical = 1.dp)) {
-        AnimatedNumber(percent, style = MaterialTheme.typography.labelLarge, color = color, fontWeight = FontWeight.SemiBold)
+    val pad = if (compact) 4.dp else 6.dp
+    val style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge
+    Box(Modifier.background(color.copy(alpha = 0.16f), RoundedCornerShape(if (compact) 6.dp else 8.dp)).padding(horizontal = pad, vertical = 1.dp)) {
+        AnimatedNumber(percent, style = style, color = color, fontWeight = FontWeight.SemiBold)
     }
 }
 

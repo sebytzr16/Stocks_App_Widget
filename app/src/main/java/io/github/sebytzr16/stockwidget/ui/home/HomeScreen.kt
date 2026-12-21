@@ -711,7 +711,9 @@ fun StockCard(row: StockRow, selected: Boolean, onClick: () -> Unit, modifier: M
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             // The price column reserves its width first, the sparkline takes what is left up to
             // 28%, and the text column keeps a usable share so a wide quote cannot starve it.
-            val sparkWidth = maxWidth * 0.28f
+            // With only the percent or only the amount shown, the price column is narrower, so the
+            // sparkline takes that space instead of leaving a gap.
+            val sparkWidth = maxWidth * (if (row.changeDisplay == ChangeDisplay.BOTH) 0.30f else 0.33f)
             // On a narrow window (split screen) the cap can fall under the price column's minimum;
             // the minimum then wins, because an empty constraint range would pin the column anyway.
             val priceCap = (maxWidth * 0.34f).coerceAtLeast(96.dp)
@@ -800,18 +802,22 @@ private fun DayChangePill(
     up: Boolean,
     display: ChangeDisplay,
 ) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (display != ChangeDisplay.PERCENT && amount.isNotEmpty()) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (display == ChangeDisplay.BOTH && amount.isNotEmpty()) {
             AnimatedNumber(
                 amount,
-                style = MaterialTheme.typography.labelMedium,
-                // Alone, the amount carries the trend colour the pill would have given.
-                color = if (display == ChangeDisplay.AMOUNT) trendColor(up) else MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
             )
         }
-        if (display != ChangeDisplay.AMOUNT) TrendPercentPill(percent, up)
+        // Shown alone, the amount takes the same tinted pill as the percent, so both options match.
+        if (display == ChangeDisplay.AMOUNT && amount.isNotEmpty()) {
+            TrendPercentPill(amount, up)
+        } else if (display != ChangeDisplay.AMOUNT) {
+            TrendPercentPill(percent, up, compact = display == ChangeDisplay.BOTH)
+        }
     }
 }
 
