@@ -1,8 +1,13 @@
 package io.github.sebytzr16.stockwidget.core.alerts
 
+import io.github.sebytzr16.stockwidget.core.AlertHistoryEntry
 import io.github.sebytzr16.stockwidget.core.AlertKind
 import io.github.sebytzr16.stockwidget.core.Codec
+import io.github.sebytzr16.stockwidget.core.MAX_ALERT_HISTORY
+import io.github.sebytzr16.stockwidget.core.PORTFOLIO_SYMBOL
 import io.github.sebytzr16.stockwidget.core.PriceAlert
+import io.github.sebytzr16.stockwidget.core.UserData
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -19,14 +24,17 @@ class AlertCodecCompatTest {
               {"id":8,"s":"MSFT","k":"ABOVE","v":200.0,"on":false}
             ]}
         """.trimIndent()
-        val alerts = Codec.decodeUser(json).alerts
+        val decoded = Codec.decodeUser(json)
+        val alerts = decoded.alerts
         assertEquals(2, alerts.size)
+        assertTrue(decoded.alertHistory.isEmpty())
         val move = alerts[0]
         assertEquals(AlertKind.MOVE, move.kind)
         assertEquals("2026-10-26", move.lastFiredDay)
         assertEquals(0, move.periodDays)
         assertTrue(move.armed)
         assertEquals(0L, move.lastFiredAt)
+        assertNull(move.baseline)
 
         val above = alerts[1]
         assertEquals(AlertKind.ABOVE, above.kind)
@@ -206,5 +214,152 @@ class AlertCodecCompatTest {
         val decoded = Codec.decodeMarket(json).quotes.getValue("AAPL")
         assertEquals(1_000_000L, decoded.averageVolume)
         assertEquals(2_000_000L, decoded.volume)
+    }
+
+    @Test
+    fun trailingAndCostKindAliasesDecode() {
+        val json = """
+            {"alerts":[
+              {"id":1,"s":"AAPL","k":"TRAILING_STOP_PCT","v":10.0},
+              {"id":2,"s":"AAPL","k":"TRAILING_RISE_PCT","v":8.0},
+              {"id":3,"s":"AAPL","k":"GAIN_VS_COST","v":20.0},
+              {"id":4,"s":"AAPL","k":"LOSS_VS_COST","v":15.0},
+              {"id":5,"s":"AAPL","k":"TRAILING_STOP","v":10.0},
+              {"id":6,"s":"AAPL","k":"COST_GAIN","v":20.0},
+              {"id":7,"s":"AAPL","k":"TRAILING_RISE","v":8.0},
+              {"id":8,"s":"AAPL","k":"COST_LOSS","v":15.0}
+            ]}
+        """.trimIndent()
+        val alerts = Codec.decodeUser(json).alerts
+        assertEquals(
+            listOf(
+                AlertKind.TRAILING_STOP, AlertKind.TRAILING_RISE, AlertKind.COST_GAIN,
+                AlertKind.COST_LOSS, AlertKind.TRAILING_STOP, AlertKind.COST_GAIN,
+                AlertKind.TRAILING_RISE, AlertKind.COST_LOSS,
+            ),
+            alerts.map { it.kind },
+        )
+        assertTrue(alerts[0].kind.isTrailing && alerts[1].kind.isTrailing)
+        assertFalse(alerts[0].kind.isCost)
+        assertTrue(alerts[2].kind.isCost && alerts[3].kind.isCost)
+        assertFalse(alerts[2].kind.isTrailing)
+        assertFalse(alerts[2].kind.isPortfolio)
+    }
+
+    @Test
+    fun trailingAndCostAlertsRoundTripWithTheirBaseline() {
+        val alerts = listOf(
+            PriceAlert(1, "AAPL", AlertKind.TRAILING_STOP, 10.0, baseline = 112.5, armed = false, lastFiredAt = 123L),
+            PriceAlert(2, "AAPL", AlertKind.TRAILING_RISE, 8.0, baseline = 87.25),
+            PriceAlert(3, "AAPL", AlertKind.COST_GAIN, 20.0, armed = false),
+            PriceAlert(4, "AAPL", AlertKind.COST_LOSS, 15.0),
+        )
+        val decoded = Codec.decodeUser(Codec.encodeUser(UserData(alerts = alerts))).alerts
+        assertEquals(alerts, decoded)
+    }
+
+    @Test
+    fun alertHistoryRoundTripsNewestFirstAndEmptyIsOmitted() {
+        val history = listOf(
+            AlertHistoryEntry(7, "AAPL", AlertKind.COST_GAIN, 20.0, 130.0, 1_798_000_000_000L),
+            AlertHistoryEntry(8, "MSFT", AlertKind.TRAILING_STOP, 10.0, null, 1_797_999_000_000L),
+            AlertHistoryEntry(9, PORTFOLIO_SYMBOL, AlertKind.PORTFOLIO_MOVE, 3.0, 10_500.0, 1_797_998_000_000L),
+        )
+        val json = Codec.encodeUser(
+            UserData(
+                alerts = listOf(PriceAlert(7, "AAPL", AlertKind.COST_GAIN, 20.0, baseline = 60.0)),
+                alertHistory = history,
+            ),
+        )
+        val decoded = Codec.decodeUser(json)
+        assertEquals(history, decoded.alertHistory)
+        assertEquals(PORTFOLIO_SYMBOL, decoded.alertHistory[2].symbol)
+        assertEquals(60.0, decoded.alerts.single().baseline!!, 0.0)
+        // An empty history is omitted, so builds without the feature see the same user object.
+        val emptyJson = Codec.encodeUser(UserData())
+        assertFalse(JSONObject(emptyJson).has("alertHistory"))
+    }
+
+    @Test
+    fun alertHistoryDecodeSortsNewestFirstDropsInvalidRowsAndCaps() {
+        val json = """
+            {"alertHistory":[
+              {"id":1,"s":"AAPL","k":"ABOVE","v":100.0,"t":1000,"p":101.0},
+              {"id":2,"s":"MSFT","k":"UNKNOWN_KIND","v":1.0,"t":2000},
+              {"id":3,"s":"","k":"MOVE","v":1.0,"t":3000},
+              {"id":4,"s":"AAPL","k":"MOVE","v":1.0,"t":0},
+              {"id":5,"s":"AAPL","k":"BELOW","v":90.0,"t":4000}
+            ]}
+        """.trimIndent()
+        val history = Codec.decodeUser(json).alertHistory
+        assertEquals(listOf(5L, 1L), history.map { it.alertId })
+        assertEquals(90.0, history[0].threshold, 0.0)
+        assertNull(history[0].price)
+        assertEquals(101.0, history[1].price!!, 0.0)
+        // A non-positive or non-finite stored price is treated as unknown.
+        for (bad in listOf("0", "-5", "1e400", "-1e400")) {
+            val row = """{"alertHistory":[{"id":6,"s":"AAPL","k":"ABOVE","v":100.0,"t":5000,"p":$bad}]}"""
+            assertNull("p=$bad", Codec.decodeUser(row).alertHistory.single().price)
+        }
+        val many = (0 until MAX_ALERT_HISTORY + 5).joinToString(",", """{"alertHistory":[""", "]}") {
+            """{"id":$it,"s":"AAPL","k":"ABOVE","v":100.0,"t":${1000 + it}}"""
+        }
+        val capped = Codec.decodeUser(many).alertHistory
+        assertEquals(MAX_ALERT_HISTORY, capped.size)
+        assertEquals((MAX_ALERT_HISTORY + 4).toLong(), capped.first().alertId)
+        assertEquals(5L, capped.last().alertId)
+        assertTrue(capped.zipWithNext().all { (a, b) -> a.at > b.at })
+    }
+
+    @Test
+    fun alertHistoryCurrencyRoundTripsAndLegacyRowsLoadWithoutOne() {
+        val entry = AlertHistoryEntry(
+            12L, PORTFOLIO_SYMBOL, AlertKind.PORTFOLIO_ABOVE, 10_000.0, 10_500.0,
+            1_798_000_000_000L, currency = "EUR",
+        )
+        val json = JSONObject(Codec.encodeUser(UserData(alertHistory = listOf(entry))))
+        assertEquals("EUR", json.getJSONArray("alertHistory").getJSONObject(0).getString("cur"))
+        assertEquals(listOf(entry), Codec.decodeUser(json.toString()).alertHistory)
+
+        val legacy = Codec.decodeUser(
+            """{"alertHistory":[{"id":12,"s":"__portfolio__","k":"PORTFOLIO_ABOVE","v":10000.0,"t":1000,"p":10500.0}]}""",
+        ).alertHistory.single()
+        assertEquals("", legacy.currency)
+    }
+
+    @Test
+    fun zeroPortfolioTotalRoundTripsThroughCodec() {
+        val history = listOf(
+            AlertHistoryEntry(9, PORTFOLIO_SYMBOL, AlertKind.PORTFOLIO_BELOW, 100.0, 0.0, 1_798_000_000_000L),
+            AlertHistoryEntry(10, "AAPL", AlertKind.ABOVE, 10.0, 0.0, 1_797_999_000_000L),
+        )
+        val json = JSONObject(Codec.encodeUser(UserData(alertHistory = history)))
+        val rows = json.getJSONArray("alertHistory")
+        assertEquals(0.0, rows.getJSONObject(0).getDouble("p"), 0.0)
+        assertFalse(rows.getJSONObject(1).has("p"))
+
+        val decoded = Codec.decodeUser(json.toString()).alertHistory
+        assertEquals(0.0, decoded.first { it.alertId == 9L }.price!!, 0.0)
+        assertNull(decoded.first { it.alertId == 10L }.price)
+
+        val legacy = Codec.decodeUser(
+            """{"alertHistory":[{"id":9,"s":"__portfolio__","k":"PORTFOLIO_BELOW","v":100.0,"t":1000,"p":0}]}""",
+        ).alertHistory
+        assertEquals(0.0, legacy.single().price!!, 0.0)
+    }
+
+    @Test
+    fun nonFiniteAlertHistoryThresholdIsSanitizedOnEncode() {
+        val history = listOf(
+            AlertHistoryEntry(1, "AAPL", AlertKind.ABOVE, Double.NaN, 100.0, 1000L),
+            AlertHistoryEntry(2, "AAPL", AlertKind.MOVE, Double.POSITIVE_INFINITY, 100.0, 2000L),
+        )
+        val encoded = JSONObject(Codec.encodeUser(UserData(alertHistory = history)))
+        val rows = encoded.getJSONArray("alertHistory")
+        assertEquals(0.0, rows.getJSONObject(0).getDouble("v"), 0.0)
+        assertEquals(0.0, rows.getJSONObject(1).getDouble("v"), 0.0)
+        val decoded = Codec.decodeUser(Codec.encodeUser(UserData(alertHistory = history)))
+        assertEquals(2, decoded.alertHistory.size)
+        assertTrue(decoded.alertHistory.all { it.threshold == 0.0 })
     }
 }

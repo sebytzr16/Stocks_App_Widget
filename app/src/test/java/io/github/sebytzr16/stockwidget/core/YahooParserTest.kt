@@ -150,6 +150,39 @@ class YahooParserTest {
     }
 
     @Test
+    fun parsesSparkQuotesAndSkipsIncompleteEntries() {
+        val json = """{"spark":{"result":[
+            {"symbol":"AAPL","response":[{"meta":{"symbol":"AAPL","regularMarketPrice":227.48,
+                "chartPreviousClose":224.69,"regularMarketTime":1793000000,"currency":"USD"}}]},
+            {"symbol":"MSFT","response":[{"meta":{"symbol":"MSFT","regularMarketPrice":420.5}}]},
+            {"symbol":"MISSING","response":[{"meta":{"symbol":"MISSING"}}]},
+            {"symbol":"NORESPONSE"}]}}"""
+        val quotes = YahooParser.parseSpark(json)
+        assertEquals(setOf("AAPL", "MSFT"), quotes.keys)
+        val aapl = quotes.getValue("AAPL")
+        assertEquals(227.48, aapl.price, 1e-9)
+        assertEquals(224.69, aapl.previousClose!!, 1e-9)
+        assertEquals(1_793_000_000_000L, aapl.time)
+        assertEquals("USD", aapl.currency)
+        val msft = quotes.getValue("MSFT")
+        assertEquals(420.5, msft.price, 1e-9)
+        assertNull(msft.previousClose)
+        assertEquals(0L, msft.time)
+        assertNull(msft.currency)
+    }
+
+    @Test
+    fun sparkUsesSessionPreviousCloseBeforeChartFallback() {
+        val json = """{"spark":{"result":[
+            {"symbol":"AAPL","response":[{"meta":{"regularMarketPrice":105.0,"previousClose":100.0,"chartPreviousClose":90.0}}]},
+            {"symbol":"MSFT","response":[{"meta":{"regularMarketPrice":105.0,"chartPreviousClose":90.0}}]}
+        ]}}"""
+        val quotes = YahooParser.parseSpark(json)
+        assertEquals(100.0, quotes.getValue("AAPL").previousClose!!, 1e-9)
+        assertEquals(90.0, quotes.getValue("MSFT").previousClose!!, 1e-9)
+    }
+
+    @Test
     fun searchKeepsTradeableTypesOnly() {
         val json = """{"quotes":[
             {"symbol":"AAPL","shortname":"Apple Inc.","longname":"Apple Inc.","quoteType":"EQUITY","exchDisp":"NASDAQ"},

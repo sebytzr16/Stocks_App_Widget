@@ -5,7 +5,6 @@ import io.github.sebytzr16.stockwidget.core.NewsItem
 import io.github.sebytzr16.stockwidget.core.Quote
 import io.github.sebytzr16.stockwidget.core.RangeSeries
 import io.github.sebytzr16.stockwidget.core.SearchResult
-import java.time.LocalDate
 
 sealed interface ProviderResult<out T> {
     data class Success<T>(val value: T) : ProviderResult<T>
@@ -22,6 +21,35 @@ sealed interface ProviderError {
 
 interface QuoteProvider {
     suspend fun quote(symbol: String, name: String? = null, previous: Quote? = null): ProviderResult<Quote>
+
+    /**
+     * A cheaper quote for background refreshes, widgets and FX: same price fields, without the
+     * intraday chart. Providers with only one quote endpoint fall back to [quote].
+     */
+    suspend fun lightQuote(symbol: String, name: String? = null, previous: Quote? = null): ProviderResult<Quote> =
+        quote(symbol, name, previous)
+}
+
+/**
+ * Optional batched quote capability, kept off [QuoteProvider] so providers that only implement
+ * single-symbol quotes (including Kotlin `by` delegation wrappers) use the per-symbol path.
+ */
+interface BatchQuoteProvider {
+    /** Quotes for several symbols at once; every requested symbol should get an entry. */
+    suspend fun quotes(
+        symbols: List<String>,
+        previous: Map<String, Quote>,
+    ): Map<String, ProviderResult<Quote>>
+
+}
+
+/** Optional name-aware extension that preserves the original batch provider contract. */
+interface NameAwareBatchQuoteProvider : BatchQuoteProvider {
+    suspend fun quotesWithNames(
+        symbols: List<String>,
+        previous: Map<String, Quote>,
+        names: Map<String, String>,
+    ): Map<String, ProviderResult<Quote>>
 }
 
 interface HistoryProvider {
@@ -52,8 +80,4 @@ interface MoversProvider<out T> {
 
 interface EventsProvider<out T> {
     suspend fun events(symbol: String): ProviderResult<List<T>>
-}
-
-interface CalendarProvider<out T> {
-    suspend fun calendar(from: LocalDate, through: LocalDate): ProviderResult<List<T>>
 }

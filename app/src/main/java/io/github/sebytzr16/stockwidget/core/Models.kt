@@ -152,7 +152,27 @@ enum class AlertKind {
     /** The daily close crosses above its simple moving average of [PriceAlert.value] days (50 or 200). */
     SMA_ABOVE,
     /** The daily close crosses below its simple moving average of [PriceAlert.value] days (50 or 200). */
-    SMA_BELOW;
+    SMA_BELOW,
+    /**
+     * Price falls [PriceAlert.value] percent from the highest price seen since the alert was
+     * created (the running peak is kept in [PriceAlert.baseline]).
+     */
+    TRAILING_STOP,
+    /**
+     * Price rises [PriceAlert.value] percent from the lowest price seen since the alert was
+     * created (the running low is kept in [PriceAlert.baseline]).
+     */
+    TRAILING_RISE,
+    /**
+     * The holding's unrealized return crosses above [PriceAlert.value] percent (positive) of the
+     * ledger cost basis. Only held symbols are evaluated.
+     */
+    COST_GAIN,
+    /**
+     * The holding's unrealized return crosses below minus [PriceAlert.value] percent of the
+     * ledger cost basis. Only held symbols are evaluated.
+     */
+    COST_LOSS;
 
     /** True for the whole-portfolio kinds, which are stored against [PORTFOLIO_SYMBOL]. */
     val isPortfolio: Boolean
@@ -162,6 +182,14 @@ enum class AlertKind {
     val isIndicator: Boolean
         get() = this == RSI_ABOVE || this == RSI_BELOW || this == MACD_BULLISH ||
             this == MACD_BEARISH || this == SMA_ABOVE || this == SMA_BELOW
+
+    /** True for the trailing-stop kinds, whose running extreme is stored in [PriceAlert.baseline]. */
+    val isTrailing: Boolean
+        get() = this == TRAILING_STOP || this == TRAILING_RISE
+
+    /** True for the cost-basis kinds, which need a holding's average cost in the quote currency. */
+    val isCost: Boolean
+        get() = this == COST_GAIN || this == COST_LOSS
 }
 
 /** The placeholder [PriceAlert.symbol] for portfolio-wide alerts; never a quote symbol. */
@@ -186,8 +214,8 @@ data class PriceAlert(
     /** When this alert last fired (epoch millis); 0 when it never fired. */
     val lastFiredAt: Long = 0L,
     /**
-     * The last known rolling extreme for [AlertKind.HIGH_52W] and [AlertKind.LOW_52W].
-     * Used when the quote has no pre-refresh extreme.
+     * The last known rolling extreme: the pre-refresh 52-week baseline for [AlertKind.HIGH_52W]
+     * and [AlertKind.LOW_52W], or the running peak/low for the trailing kinds.
      */
     val baseline: Double? = null,
     /** Exchange-local calendar dates of events already notified, encoded as epoch days. */
@@ -209,6 +237,8 @@ data class PriceAlert(
      * -1 when at or below it, 0 when not yet seen. A crossing needs a known previous side.
      */
     val indicatorSide: Int = 0,
+    /** Notifications for this alert are suppressed until this epoch-millis time; 0 when not snoozed. */
+    val snoozedUntil: Long = 0L,
 )
 
 /** One alert that fired, with the quote that fired it and a measured percent when relevant. */
@@ -223,6 +253,50 @@ data class AlertHit(
     /** Today's volume divided by the average volume, for [AlertKind.VOLUME_SPIKE]. */
     val volumeRatio: Double? = null,
 )
+
+/** The number of fired alerts kept in [UserData.alertHistory]; older entries fall off. */
+const val MAX_ALERT_HISTORY = 200
+
+/**
+ * One alert that fired: which alert, its trigger, the price at fire and when. Kept newest first
+ * in [UserData.alertHistory] for the alert history screen and backups.
+ */
+data class AlertHistoryEntry(
+    val alertId: Long,
+    val symbol: String,
+    val kind: AlertKind,
+    /** The alert's threshold at fire time: a price, percent, volume multiple or days. */
+    val threshold: Double,
+    /** The quote price when it fired; for portfolio alerts the portfolio total, or null if unknown. */
+    val price: Double? = null,
+    /** When it fired (epoch millis). */
+    val at: Long = 0L,
+    /** The quote/portfolio currency at firing time; empty for entries saved before this field. */
+    val currency: String = "",
+    val percent: Double? = null,
+    val level: Double? = null,
+    val portfolioValue: Double? = null,
+    val volumeRatio: Double? = null,
+    /** Original rule value, which can differ from a crossed level or reminder threshold. */
+    val value: Double = threshold,
+) {
+    val firedAt: Long get() = at
+
+    constructor(
+        alertId: Long,
+        symbol: String,
+        kind: AlertKind,
+        value: Double,
+        firedAt: Long,
+        percent: Double? = null,
+        level: Double? = null,
+        portfolioValue: Double? = null,
+        volumeRatio: Double? = null,
+    ) : this(
+        alertId, symbol, kind, threshold = value, at = firedAt,
+        percent = percent, level = level, portfolioValue = portfolioValue, volumeRatio = volumeRatio,
+    )
+}
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
@@ -251,6 +325,8 @@ data class Settings(
     /** Background refresh: 0 = live, 5 = five-minute chain, otherwise a periodic interval. */
     val refreshMinutes: Int = 30,
     val onlyWhenOpen: Boolean = true,
+    /** Background refresh waits for an unmetered connection. */
+    val wifiOnlyRefresh: Boolean = false,
     val extendedHours: Boolean = true,
     val alertsEnabled: Boolean = true,
     /** Currency portfolio totals are shown in; empty until first launch picks the device's. */
@@ -284,6 +360,12 @@ data class Settings(
     val autoBackupLastName: String = "",
     val appLockEnabled: Boolean = false,
     val hideAppContent: Boolean = false,
+    /** Silences alert notifications between [quietStartMinutes] and [quietEndMinutes] local time. */
+    val quietHoursEnabled: Boolean = false,
+    /** Minutes after local midnight when quiet hours start (default 22:00). */
+    val quietStartMinutes: Int = 22 * 60,
+    /** Minutes after local midnight when quiet hours end (default 07:00). */
+    val quietEndMinutes: Int = 7 * 60,
 ) {
     companion object {
         val DEFAULT_INDICES = listOf("^GSPC", "^IXIC", "^DJI")
@@ -337,6 +419,8 @@ data class UserData(
     val portfolioTargets: Map<String, BigDecimal> = emptyMap(),
     /** Alert rows from a newer build, kept in their original format and never evaluated. */
     val unknownAlerts: List<UnknownAlert> = emptyList(),
+    /** Alerts that fired, newest first; at most [MAX_ALERT_HISTORY] entries. */
+    val alertHistory: List<AlertHistoryEntry> = emptyList(),
 )
 
 /** The original alert object and its reserved ID, when it has a positive integer ID. */

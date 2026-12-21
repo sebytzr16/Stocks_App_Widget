@@ -24,6 +24,7 @@ import io.github.sebytzr16.stockwidget.core.eventCalendarDate
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
+import kotlin.math.abs
 
 /** Price-alert notifications. */
 object Notifier {
@@ -40,8 +41,9 @@ object Notifier {
     }
 
     fun canNotify(context: Context): Boolean =
-        Build.VERSION.SDK_INT < 33 ||
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        (Build.VERSION.SDK_INT < 33 ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) &&
+            NotificationManagerCompat.from(context).areNotificationsEnabled()
 
     @SuppressLint("MissingPermission") // checked by canNotify()
     fun alert(context: Context, hit: AlertHit, redact: Boolean = false) {
@@ -87,6 +89,26 @@ object Notifier {
             AlertKind.MACD_BEARISH -> context.getString(R.string.alert_title_macd_bearish, q.displaySymbol)
             AlertKind.SMA_ABOVE -> context.getString(R.string.alert_title_sma_above, q.displaySymbol, a.value.toInt())
             AlertKind.SMA_BELOW -> context.getString(R.string.alert_title_sma_below, q.displaySymbol, a.value.toInt())
+            AlertKind.TRAILING_STOP -> context.getString(
+                R.string.alert_title_trailing_stop,
+                q.displaySymbol,
+                Fmt.number(abs(hit.percent ?: a.value), 1),
+            )
+            AlertKind.TRAILING_RISE -> context.getString(
+                R.string.alert_title_trailing_rise,
+                q.displaySymbol,
+                Fmt.number(abs(hit.percent ?: a.value), 1),
+            )
+            AlertKind.COST_GAIN -> context.getString(
+                R.string.alert_title_cost_gain,
+                q.displaySymbol,
+                Fmt.number(abs(hit.percent ?: a.value), 1),
+            )
+            AlertKind.COST_LOSS -> context.getString(
+                R.string.alert_title_cost_loss,
+                q.displaySymbol,
+                Fmt.number(abs(hit.percent ?: a.value), 1),
+            )
             AlertKind.PORTFOLIO_ABOVE, AlertKind.PORTFOLIO_BELOW, AlertKind.PORTFOLIO_MOVE -> ""
         }
         val at = if (q.marketTime > 0L) q.marketTime else q.fetchedAt

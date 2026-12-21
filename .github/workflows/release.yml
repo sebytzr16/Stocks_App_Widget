@@ -66,7 +66,7 @@ jobs:
             export SIGNING_KEY_PASSWORD="$password"
             echo "preview=true" >> "$GITHUB_OUTPUT"
           fi
-          ./gradlew --no-daemon testReleaseUnitTest assembleRelease
+          ./gradlew --no-daemon testReleaseUnitTest lintRelease assembleRelease
           rm -f "$SIGNING_STORE_FILE"
 
           apk="stock-widget-${TAG#v}.apk"
@@ -76,6 +76,14 @@ jobs:
           cert="$("$apksigner" verify --print-certs "$apk" | grep -m 1 'SHA-256 digest' | awk '{print $NF}')"
           echo "apk=$apk" >> "$GITHUB_OUTPUT"
           echo "cert=$cert" >> "$GITHUB_OUTPUT"
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: reports
+          path: app/build/reports/
+          if-no-files-found: ignore
 
       - name: Publish
         env:

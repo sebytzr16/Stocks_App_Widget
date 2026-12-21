@@ -6,13 +6,26 @@ import java.time.LocalDate
 /** RFC 4180 CSV for the ledger. Amounts are always plain dot decimals, independent of locale. */
 object CsvExport {
 
-    val HEADER = listOf("id", "symbol", "type", "date", "status", "source", "quantity", "price", "currency", "fees", "fx", "note")
+    val HEADER = listOf(
+        "id", "symbol", "type", "date", "status", "source", "quantity", "price", "currency", "fees",
+        "fx", "fxCurrency", "note",
+    )
 
-    fun encode(transactions: List<Transaction>, delimiter: Char = ','): String {
+    fun encode(
+        transactions: List<Transaction>,
+        delimiter: Char = ',',
+        include: (Transaction) -> Boolean = { true },
+    ): String {
         val lines = mutableListOf(encodeRow(HEADER, delimiter))
-        transactions.forEach { t -> lines += encodeRow(row(t), delimiter) }
+        resolvedLedgerTransactions(transactions).filter(include)
+            .forEach { t -> lines += encodeRow(row(t), delimiter, TEXT_NUMERIC_COLUMNS) }
         return lines.joinToString("\r\n", postfix = "\r\n")
     }
+
+    /** Columns holding numbers (quantity, price, fees, FX): never prefixed as text. */
+    private val TEXT_NUMERIC_COLUMNS = setOf(6, 7, 9, 10)
+    private val HOLDINGS_NUMERIC_COLUMNS = setOf(3, 4, 6)
+    private const val FORMULA_CHARS = "=+-@\t\r"
 
     fun row(t: Transaction): List<String> = listOf(
         t.id,
@@ -26,18 +39,35 @@ object CsvExport {
         t.currency,
         t.fees.toPlainString(),
         t.fxRate?.toPlainString() ?: "",
+        t.fxCurrency,
         t.note.orEmpty(),
     )
 
-    /** Quotes a field only when it contains the delimiter, a quote or a line break. */
-    fun encodeRow(values: List<String>, delimiter: Char): String =
-        values.joinToString(delimiter.toString()) { field ->
+    /**
+     * Prefixes text fields that a spreadsheet would treat as a formula with a single quote and
+     * escapes a literal leading apostrophe with a second one, so [unescapeText] restores the
+     * original text. Numeric columns are left untouched so negative numbers stay numbers.
+     * Quotes a field when it contains the delimiter, a quote or a line break.
+     */
+    fun encodeRow(values: List<String>, delimiter: Char, numericColumns: Set<Int> = emptySet()): String =
+        values.mapIndexed { index, raw ->
+            val field = if (index !in numericColumns) escapeText(raw) else raw
             if (field.any { it == delimiter || it == '"' || it == '\n' || it == '\r' }) {
                 "\"" + field.replace("\"", "\"\"") + "\""
             } else {
                 field
             }
-        }
+        }.joinToString(delimiter.toString())
+
+    /** Inverse of the text escaping [encodeRow] applies for spreadsheet formula safety. */
+    fun escapeText(raw: String): String =
+        if (raw.isNotEmpty() && (raw[0] in FORMULA_CHARS || raw[0] == '\'')) "'$raw" else raw
+
+    fun unescapeText(raw: String): String = when {
+        raw.length >= 2 && raw[0] == '\'' && raw[1] == '\'' -> raw.substring(1)
+        raw.length >= 2 && raw[0] == '\'' && raw[1] in FORMULA_CHARS -> raw.substring(1)
+        else -> raw
+    }
 
     fun fileName(date: LocalDate = LocalDate.now()): String = "stock-widget-transactions-$date.csv"
 
@@ -62,6 +92,7 @@ object CsvExport {
                     position.investedAmount.toPlainString(),
                 ),
                 ',',
+                HOLDINGS_NUMERIC_COLUMNS,
             )
         }
         return lines.joinToString("\r\n", postfix = "\r\n")

@@ -76,6 +76,7 @@ import io.github.sebytzr16.stockwidget.core.ledger.TransactionStatus
 import io.github.sebytzr16.stockwidget.core.ledger.TransactionType
 import io.github.sebytzr16.stockwidget.core.ledger.ledgerPositions
 import io.github.sebytzr16.stockwidget.core.ledger.planImport
+import io.github.sebytzr16.stockwidget.core.ledger.usesDotDecimals
 import io.github.sebytzr16.stockwidget.core.ledger.selection
 import io.github.sebytzr16.stockwidget.repository
 import io.github.sebytzr16.stockwidget.ui.AppViewModel
@@ -147,17 +148,15 @@ fun TransactionsScreen(vm: AppViewModel, initialSymbol: String?, onBack: () -> U
     var backupTicket by remember { mutableStateOf<BackupRestoreTicket?>(null) }
 
     val zone = remember { ZoneId.systemDefault() }
-    val filtered = remember(transactions, symbolFilter, typeFilter, statusFilter, fromDay, toDay) {
-        val toExclusive = toDay?.let {
+    val toExclusive = remember(toDay, zone) {
+        toDay?.let {
             Instant.ofEpochMilli(it).atZone(zone).toLocalDate().plusDays(1)
                 .atStartOfDay(zone).toInstant().toEpochMilli()
         }
+    }
+    val filtered = remember(transactions, symbolFilter, typeFilter, statusFilter, fromDay, toExclusive) {
         transactions.filter { t ->
-            (symbolFilter.isBlank() || t.symbol.contains(symbolFilter.trim(), ignoreCase = true)) &&
-                (typeFilter == null || t.type == typeFilter) &&
-                (statusFilter == null || t.status == statusFilter) &&
-                (fromDay == null || t.tradeTime >= fromDay!!) &&
-                (toExclusive == null || t.tradeTime < toExclusive)
+            matchesTransactionFilters(t, symbolFilter, typeFilter, statusFilter, fromDay, toExclusive)
         }.sortedByDescending { it.tradeTime }
     }
 
@@ -223,8 +222,10 @@ fun TransactionsScreen(vm: AppViewModel, initialSymbol: String?, onBack: () -> U
                     }
                 }
                 ImportFile.Kind.TABLE -> {
-                    val table = withContext(Dispatchers.Default) { CsvTables.parse(text) }
-                    if (table.headers.isEmpty()) {
+                    val table = withContext(Dispatchers.Default) {
+                        runCatching { CsvTables.parse(text) }.getOrNull()
+                    }
+                    if (table == null || table.headers.isEmpty()) {
                         vm.message(R.string.msg_csv_import_failed)
                         return@launch
                     }
@@ -281,7 +282,14 @@ fun TransactionsScreen(vm: AppViewModel, initialSymbol: String?, onBack: () -> U
                                 onClick = {
                                     showMenu = false
                                     pendingExportKind = ExportKind.TRANSACTIONS_CSV
-                                    pendingExport = CsvExport.encode(filtered)
+                                    pendingExport = CsvExport.encode(
+                                        transactions,
+                                        include = { t ->
+                                            matchesTransactionFilters(
+                                                t, symbolFilter, typeFilter, statusFilter, fromDay, toExclusive,
+                                            )
+                                        },
+                                    )
                                     createDocument.launch(CsvExport.fileName())
                                 },
                             )
@@ -422,7 +430,7 @@ fun TransactionsScreen(vm: AppViewModel, initialSymbol: String?, onBack: () -> U
             session = current,
             onMapping = { field, index ->
                 val mapping = CsvMappingRules.assignColumn(current.mapping, field, index)
-                val style = detectStyle(current.table, mapping)
+                val style = detectStyle(current.table, mapping, current.profile)
                 // Planning walks every row against the whole ledger, so keep it off the main thread.
                 scope.launch {
                     val plan = withContext(Dispatchers.Default) {
@@ -513,7 +521,7 @@ private fun session(
     preset: CsvMapping,
     ambiguousCost: Int?,
 ): ImportSession {
-    val style = detectStyle(table, mapping)
+    val style = detectStyle(table, mapping, profile)
     return ImportSession(
         table = table,
         mapping = mapping,
@@ -525,7 +533,8 @@ private fun session(
     )
 }
 
-private fun detectStyle(table: CsvTable, mapping: CsvMapping): DecimalStyle {
+private fun detectStyle(table: CsvTable, mapping: CsvMapping, profile: CsvProfile): DecimalStyle {
+    if (table.usesDotDecimals(profile)) return DecimalStyle.DOT
     val columns = listOf(CsvField.QUANTITY, CsvField.PRICE, CsvField.COST, CsvField.FEES, CsvField.FX)
         .mapNotNull { mapping.column(it) }
     val samples = table.rows.take(200).flatMap { row -> columns.mapNotNull { row.getOrNull(it) } }
@@ -798,7 +807,7 @@ private fun ImportDialog(
         session.mapping.column(CsvField.FEES) != cost
     Dialog(onDismissRequest = onDismiss) {
         Surface(shape = RoundedCornerShape(24.dp), color = LocalPalette.current.sheet, modifier = Modifier.fillMaxWidth().heightIn(max = 620.dp)) {
-            Column(Modifier.padding(16.dp)) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                 Text(stringResource(R.string.csv_preview_title), style = MaterialTheme.typography.titleLarge)
                 if (session.plan.source != CsvSource.GENERIC) {
                     Text(
@@ -905,7 +914,7 @@ private fun TypeChoice(assumed: TransactionType, onPick: (TransactionType) -> Un
 @Composable
 private fun ColumnChoice(field: CsvField, headers: List<String>, selected: Int?, onPick: (Int?) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(fieldLabel(field), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
         Box {
             TextButton(onClick = { expanded = true }) {
@@ -969,6 +978,20 @@ private fun ImportRow(row: CsvImportRow, reconciled: Boolean, onReconcile: (Bool
     }
 }
 
+private fun matchesTransactionFilters(
+    t: Transaction,
+    symbolFilter: String,
+    typeFilter: TransactionType?,
+    statusFilter: TransactionStatus?,
+    fromDay: Long?,
+    toExclusive: Long?,
+): Boolean =
+    (symbolFilter.isBlank() || t.symbol.contains(symbolFilter.trim(), ignoreCase = true)) &&
+        (typeFilter == null || t.type == typeFilter) &&
+        (statusFilter == null || t.status == statusFilter) &&
+        (fromDay == null || t.tradeTime >= fromDay) &&
+        (toExclusive == null || t.tradeTime < toExclusive)
+
 @Composable
 private fun issueLabel(issue: CsvIssue): String = stringResource(
     when (issue) {
@@ -983,6 +1006,7 @@ private fun issueLabel(issue: CsvIssue): String = stringResource(
         CsvIssue.MISSING_AMOUNT -> R.string.csv_issue_amount
         CsvIssue.UNSUPPORTED_STATUS -> R.string.csv_issue_status
         CsvIssue.IGNORED_ACTION -> R.string.csv_issue_ignored
+        CsvIssue.VALUE_OUT_OF_RANGE -> R.string.csv_issue_value
     },
 )
 
@@ -1009,6 +1033,7 @@ private fun fieldLabel(field: CsvField): String = stringResource(
         CsvField.CURRENCY -> R.string.csv_field_currency
         CsvField.FEES -> R.string.csv_field_fees
         CsvField.FX -> R.string.csv_field_fx
+        CsvField.FX_CURRENCY -> R.string.csv_field_fx_currency
         CsvField.NOTE -> R.string.csv_field_note
         CsvField.STATUS -> R.string.csv_field_status
         CsvField.EXCHANGE -> R.string.csv_field_exchange

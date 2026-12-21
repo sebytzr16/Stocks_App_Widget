@@ -4,6 +4,7 @@ import io.github.sebytzr16.stockwidget.core.AlertHit
 import io.github.sebytzr16.stockwidget.core.FileStore
 import io.github.sebytzr16.stockwidget.core.UserData
 import io.github.sebytzr16.stockwidget.core.YahooClient
+import io.github.sebytzr16.stockwidget.core.testYahooClient
 import io.github.sebytzr16.stockwidget.core.provider.YahooProvider
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
@@ -32,7 +33,7 @@ class RepositoryPortfolioHistoryTest {
         val release = CompletableDeferred<Unit>()
         val inFlight = AtomicInteger()
         val peak = AtomicInteger()
-        val client = YahooClient(YahooClient.USER_AGENT, System::currentTimeMillis, {}, { 0L }) { url ->
+        val client = testYahooClient { url ->
             peak.accumulateAndGet(inFlight.incrementAndGet(), ::maxOf)
             try {
                 entered.send(Unit)
@@ -61,7 +62,7 @@ class RepositoryPortfolioHistoryTest {
         val body = javaClass.getResource("/chart/aapl-1y-daily.json")!!.readText()
         val entered = Channel<String>(Channel.UNLIMITED)
         val release = CompletableDeferred<Unit>()
-        val client = YahooClient(YahooClient.USER_AGENT, System::currentTimeMillis, {}, { 0L }) { url ->
+        val client = testYahooClient { url ->
             entered.send(url)
             release.await()
             YahooClient.Response(200, body)
@@ -94,13 +95,22 @@ class RepositoryPortfolioHistoryTest {
             "indicators":{"quote":[{"close":[10,11,12,13]}]}}],"error":null}}
         """.trimIndent()
         val requests = Channel<String>(Channel.UNLIMITED)
-        val client = YahooClient(YahooClient.USER_AGENT, { sampledAt }, {}, { 0L }) { url ->
+        val client = testYahooClient(now = { sampledAt }) { url ->
             requests.send(url.substringAfter('?'))
             YahooClient.Response(200, body)
         }
         val repo = Repository(FileStore(temp.root), YahooProvider(client), this, SilentEffects)
         val result = repo.portfolioDailySeries(mapOf("FIRST" to start, "SECOND" to start.plusDays(20)), start.plusDays(20))
-        repeat(2) { assertEquals("range=max&interval=1d&includePrePost=false&events=split", requests.receive()) }
+        val firstFrom = start.minusDays(7).toEpochDay() * 86_400L
+        val secondFrom = start.plusDays(20).minusDays(7).toEpochDay() * 86_400L
+        val queries = listOf(requests.receive(), requests.receive())
+        assertTrue(queries.any {
+            it.startsWith("period1=$firstFrom&period2=") && it.endsWith("&interval=1d&includePrePost=false&events=split")
+        })
+        assertTrue(queries.any {
+            it.startsWith("period1=$secondFrom&period2=") && it.endsWith("&interval=1d&includePrePost=false&events=split")
+        })
+        assertTrue(queries.none { "range=max" in it })
         assertEquals(listOf(11.0, 12.0, 13.0), result.getValue("FIRST").points.map { it.price })
         assertEquals(sampledAt, result.getValue("FIRST").provisionalLastBarAt)
         assertTrue(result.getValue("SECOND").points.isEmpty())
@@ -112,7 +122,7 @@ class RepositoryPortfolioHistoryTest {
 
     @Test(timeout = 10_000)
     fun allFailedPriceRequestsSurfaceTheFailureButFxMayBeMissing() = runBlocking {
-        val client = YahooClient(YahooClient.USER_AGENT, System::currentTimeMillis, {}, { 0L }) {
+        val client = testYahooClient {
             YahooClient.Response(404)
         }
         val repo = Repository(FileStore(temp.root), YahooProvider(client), this, SilentEffects)

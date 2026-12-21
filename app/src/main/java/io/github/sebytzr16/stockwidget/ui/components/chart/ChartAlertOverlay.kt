@@ -54,6 +54,10 @@ internal fun chartAlertKindResource(kind: AlertKind): Int = when (kind) {
     AlertKind.PORTFOLIO_ABOVE -> R.string.alert_kind_portfolio_above
     AlertKind.PORTFOLIO_BELOW -> R.string.alert_kind_portfolio_below
     AlertKind.PORTFOLIO_MOVE -> R.string.alert_kind_portfolio_move
+    AlertKind.TRAILING_STOP -> R.string.alert_kind_trailing_stop
+    AlertKind.TRAILING_RISE -> R.string.alert_kind_trailing_rise
+    AlertKind.COST_GAIN -> R.string.alert_kind_cost_gain
+    AlertKind.COST_LOSS -> R.string.alert_kind_cost_loss
 }
 
 internal class ChartAlertMark(

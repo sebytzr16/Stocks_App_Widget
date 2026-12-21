@@ -2,6 +2,7 @@ package io.github.sebytzr16.stockwidget.ui.theme
 
 import android.app.Activity
 import android.os.Build
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
@@ -19,10 +20,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import io.github.sebytzr16.stockwidget.core.Settings
 import io.github.sebytzr16.stockwidget.core.ThemeMode
+import io.github.sebytzr16.stockwidget.ui.components.LocalReducedMotion
+import io.github.sebytzr16.stockwidget.ui.components.rememberReducedMotionSetting
 
 /** Colors outside Material's scheme: price direction, tinted cards and tertiary text. */
 @Immutable
@@ -170,7 +174,28 @@ fun StockTheme(settings: Settings, content: @Composable () -> Unit) {
         dark -> DarkPalette
         else -> LightPalette
     }
-    CompositionLocalProvider(LocalPalette provides palette) {
+    val reducedMotion = rememberReducedMotionSetting()
+    CompositionLocalProvider(LocalPalette provides palette, LocalReducedMotion provides reducedMotion) {
         MaterialTheme(colorScheme = colors, typography = AppTypography, content = content)
     }
 }
+
+@Composable
+internal fun blackCardBorder(): BorderStroke? =
+    if (MaterialTheme.colorScheme.background == Color.Black) {
+        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    } else null
+
+private val lightCategories = listOf(
+    Color(0xFF0F6E6E), Color(0xFF3A7BD5), Color(0xFF8A5CF6), Color(0xFFD97706),
+    Color(0xFFC42B2F), Color(0xFF12783A), Color(0xFF0891B2), Color(0xFFDB2777),
+    Color(0xFF65A30D), Color(0xFF7C3AED), Color(0xFFEA580C), Color(0xFF475569),
+)
+
+private val darkCategories = listOf(
+    Color(0xFF5CC8C3), Color(0xFF80B6FF), Color(0xFFB79CFF), Color(0xFFFFBB66),
+    Color(0xFFF2706F), Color(0xFF45C97A), Color(0xFF52CDEB), Color(0xFFFF86C1),
+    Color(0xFFA3CE60), Color(0xFFCD85FF), Color(0xFFFF9066), Color(0xFFA9B8CA),
+)
+
+internal val Palette.categories: List<Color> get() = if (dark) darkCategories else lightCategories

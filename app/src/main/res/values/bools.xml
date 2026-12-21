@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- API 26-27 ignore requireFlags="clientSideEncryption" in backup_rules.xml, which would let
+         plaintext user/ledger data leave the device; backup is enabled again from API 28. -->
+    <bool name="allow_backup">false</bool>
+</resources>

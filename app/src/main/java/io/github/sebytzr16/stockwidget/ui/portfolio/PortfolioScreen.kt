@@ -1,13 +1,18 @@
 package io.github.sebytzr16.stockwidget.ui.portfolio
 
 import android.text.format.DateUtils
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -25,12 +30,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -39,8 +44,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -50,6 +55,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -66,8 +72,11 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -96,37 +105,38 @@ import io.github.sebytzr16.stockwidget.core.portfolio.AllocationSlice
 import io.github.sebytzr16.stockwidget.core.portfolio.HoldingAnalytics
 import io.github.sebytzr16.stockwidget.core.portfolio.PortfolioAnalytics
 import io.github.sebytzr16.stockwidget.core.portfolio.PortfolioAnalyticsSummary
-import io.github.sebytzr16.stockwidget.core.portfolio.PortfolioHistory
 import io.github.sebytzr16.stockwidget.core.portfolio.PortfolioComparison
+import io.github.sebytzr16.stockwidget.core.portfolio.PortfolioHistory
 import io.github.sebytzr16.stockwidget.core.portfolio.PortfolioPerformance
 import io.github.sebytzr16.stockwidget.core.portfolio.PortfolioReturnIssue
+import io.github.sebytzr16.stockwidget.core.portfolio.PortfolioReturns
 import io.github.sebytzr16.stockwidget.core.recurring.recurringReviews
 import io.github.sebytzr16.stockwidget.ui.AppViewModel
 import io.github.sebytzr16.stockwidget.ui.Routes
+import io.github.sebytzr16.stockwidget.ui.components.AnimatedNumber
 import io.github.sebytzr16.stockwidget.ui.components.AppIcon
 import io.github.sebytzr16.stockwidget.ui.components.CardTitle
 import io.github.sebytzr16.stockwidget.ui.components.RowDivider
 import io.github.sebytzr16.stockwidget.ui.components.SectionCard
+import io.github.sebytzr16.stockwidget.ui.components.SkeletonBlock
+import io.github.sebytzr16.stockwidget.ui.components.priceFlashBackground
+import io.github.sebytzr16.stockwidget.ui.components.rememberNotificationPermissionRequest
+import io.github.sebytzr16.stockwidget.ui.components.rememberPriceFlash
+import io.github.sebytzr16.stockwidget.ui.components.rememberReducedMotion
 import io.github.sebytzr16.stockwidget.ui.components.trendColor
 import io.github.sebytzr16.stockwidget.ui.detail.AlertSheet
 import io.github.sebytzr16.stockwidget.ui.theme.LocalPalette
+import io.github.sebytzr16.stockwidget.ui.theme.categories
 import io.github.sebytzr16.stockwidget.ui.tools.InfoTerm
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlin.math.atan2
 import kotlin.math.min
-
-/** Colors for allocation slices, chosen to stay distinguishable in light and dark themes. */
-private val SliceColors = listOf(
-    Color(0xFF0F6E6E), Color(0xFF3A7BD5), Color(0xFF8A5CF6), Color(0xFFD97706),
-    Color(0xFFC42B2F), Color(0xFF12783A), Color(0xFF0891B2), Color(0xFFDB2777),
-    Color(0xFF65A30D), Color(0xFF7C3AED), Color(0xFFEA580C), Color(0xFF475569),
-)
 
 private sealed interface HistoryLoad {
     data object Loading : HistoryLoad
@@ -160,6 +170,11 @@ fun PortfolioScreen(
     }
     val mask = user.settings.privacyMask
     val home = user.settings.homeCurrency
+    // The Live refresh only touches quotes on screen, so the portfolio tells the loop it is visible.
+    DisposableEffect(vm) {
+        vm.setPortfolioVisible(true)
+        onDispose { vm.setPortfolioVisible(false) }
+    }
     // A missing or read-only ledger must not look like an empty portfolio: Home still shows the
     // legacy holdings, so say the dashboard cannot be computed instead of printing zeroes.
     val ledgerUnavailable = currentLedger?.isReadOnly != false
@@ -181,11 +196,14 @@ fun PortfolioScreen(
         PortfolioAnalytics.allocation(summary.holdings, activeDimension)
     }
     var range by rememberSaveable { mutableStateOf(ChartRange.M3) }
-    var history by remember(range, currentLedger, home, market.lastSuccess, market.fx, market.quotes) {
+    val historyDay = java.time.LocalDate.now(java.time.ZoneOffset.UTC)
+    // Reset when the chart's identifying inputs change, but keep the last Ready result during
+    // live quote/FX refreshes within the same day.
+    var history by remember(range, currentLedger, home, historyDay) {
         mutableStateOf<HistoryLoad>(HistoryLoad.Loading)
     }
     var historyGeneration by remember { mutableStateOf(0) }
-    LaunchedEffect(range, currentLedger, home, market.lastSuccess, market.fx, market.quotes) {
+    LaunchedEffect(range, currentLedger, home, historyDay, market.lastSuccess, market.fx, market.quotes) {
         history = try {
             vm.portfolioHistory(range)?.let { HistoryLoad.Ready(it) } ?: HistoryLoad.Empty
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -204,12 +222,15 @@ fun PortfolioScreen(
     var comparison by remember(benchmark, historyGeneration) { mutableStateOf<PortfolioComparison?>(null) }
     var comparisonFinished by remember(benchmark, historyGeneration) { mutableStateOf(false) }
     LaunchedEffect(benchmark, historyGeneration) {
-        if (benchmark == null || readyHistory == null) return@LaunchedEffect
+        if (readyHistory == null) return@LaunchedEffect
         val points = readyHistory.points
+        val daily = readyHistory.dailyPoints.ifEmpty { points }
         comparison = try {
-            if (points.size < 2) null else {
-                val closes = vm.data.portfolioDailySeries(benchmark, points.first().date, points.last().date)
-                withContext(Dispatchers.Default) { PortfolioComparison.normalize(points, closes?.points.orEmpty()) }
+            if (points.size < 2 || daily.size < 2) null else {
+                val closes = vm.data.portfolioDailySeries(benchmark ?: "^GSPC", daily.first().date, daily.last().date)
+                withContext(Dispatchers.Default) {
+                    PortfolioComparison.normalize(daily, closes?.points.orEmpty(), points.map { it.date })
+                }
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -231,6 +252,9 @@ fun PortfolioScreen(
         marketTime = System.currentTimeMillis(),
         fetchedAt = System.currentTimeMillis(),
     )
+    val requestNotifications = rememberNotificationPermissionRequest { granted ->
+        if (!granted) vm.message(R.string.msg_notifications_denied)
+    }
 
     Scaffold(
         containerColor = background,
@@ -276,6 +300,7 @@ fun PortfolioScreen(
                     onEdit = { alertEditing = it },
                     onToggle = { id, on -> vm.setAlertEnabled(id, on) },
                     onDelete = { vm.deleteAlert(it.id) },
+                    onHistory = { onNavigate(Routes.ALERT_HISTORY) },
                 )
             }
             item(key = "actions") {
@@ -303,6 +328,7 @@ fun PortfolioScreen(
             item(key = "allocation") {
                 AllocationCard(
                     allocation = allocation,
+                    holdings = summary.holdings,
                     dimension = activeDimension,
                     hasCountry = hasCountry,
                     onDimension = { dimension = it },
@@ -312,6 +338,9 @@ fun PortfolioScreen(
                 )
             }
             if (!ledgerUnavailable && summary.holdings.isNotEmpty()) {
+                if (!mask && summary.holdings.any { it.dayChange != null }) {
+                    item(key = "contributions") { HoldingContributions(summary.holdings, home) }
+                }
                 item(key = "rebalance") {
                     RebalanceCard(summary, user.portfolioTargets, mask, rebalanceOpen,
                         { rebalanceOpen = !rebalanceOpen }, vm.data::setPortfolioTarget)
@@ -411,7 +440,7 @@ fun PortfolioScreen(
         )
     }
     if (alertAdding || alertEditing != null) {
-        val editing = alertEditing
+        val editing = alertEditing?.let { original -> portfolioAlerts.firstOrNull { it.id == original.id } ?: original }
         AlertSheet(
             q = portfolioQuote,
             initial = editing,
@@ -419,12 +448,15 @@ fun PortfolioScreen(
             kinds = listOf(AlertKind.PORTFOLIO_ABOVE, AlertKind.PORTFOLIO_BELOW, AlertKind.PORTFOLIO_MOVE),
             privacyMask = mask,
             onSave = {
+                val creating = editing == null
                 vm.saveAlert(it)
+                if (creating) requestNotifications()
                 alertAdding = false
                 alertEditing = null
             },
             onDismiss = { alertAdding = false; alertEditing = null },
             onDelete = editing?.let { alert -> { vm.deleteAlert(alert.id); alertEditing = null } },
+            onSnooze = editing?.let { alert -> { until: Long -> vm.snoozeAlert(alert.id, until) } },
         )
     }
 }
@@ -449,8 +481,7 @@ private fun PortfolioActions(
         Row(
             Modifier.fillMaxWidth()
                 .clickable { expanded = true }
-                .heightIn(min = 64.dp)
-                .padding(start = 16.dp, end = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
@@ -476,8 +507,8 @@ private fun PortfolioActions(
             Box {
                 OutlinedButton(
                     onClick = { expanded = true },
-                    modifier = Modifier.heightIn(min = 48.dp),
-                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                    modifier = Modifier.heightIn(min = 40.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                 ) {
                     Text(stringResource(R.string.portfolio_tools_open), style = MaterialTheme.typography.labelLarge)
                     Spacer(Modifier.width(4.dp))
@@ -540,8 +571,13 @@ private fun PortfolioActions(
 
 @Composable
 private fun SummaryCard(summary: PortfolioAnalyticsSummary, mask: Boolean, unavailable: Boolean) {
+    val valueFlash = rememberPriceFlash(
+        price = if (unavailable || mask) null else summary.marketValue?.toDouble(),
+        resetKey = summary.currency to mask,
+    )
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        // The hero card keeps only the market value and today's move.
+        val heroReturn = if (unavailable) null else PortfolioAnalytics.totalReturn(summary)
+        // The hero card keeps the market value, today's move and the total return.
         SectionCard {
             if (unavailable) {
                 CardTitle(stringResource(R.string.portfolio_value))
@@ -558,21 +594,30 @@ private fun SummaryCard(summary: PortfolioAnalyticsSummary, mask: Boolean, unava
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Text(
+                        AnimatedNumber(
                             Privacy.money(summary.marketValue?.toDouble(), summary.currency, enabled = mask),
+                            countUp = { fraction -> Fmt.money(summary.marketValue?.toDouble()?.times(fraction.toDouble()), summary.currency) },
                             style = MaterialTheme.typography.headlineLarge,
                             maxLines = 1,
+                            modifier = Modifier.priceFlashBackground(valueFlash, 8.dp),
                         )
                     }
                     Text(summary.currency, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 val dayUp = (summary.dailyChange?.signum() ?: 0) >= 0
-                Text(
+                AnimatedNumber(
                     stringResource(R.string.portfolio_day_change) + " " +
                         Privacy.money(summary.dailyChange?.toDouble(), summary.currency, signed = true, enabled = mask),
                     style = MaterialTheme.typography.bodyMedium,
                     color = if (summary.dailyChange == null) MaterialTheme.colorScheme.onSurfaceVariant else trendColor(dayUp),
                     modifier = Modifier.padding(top = 4.dp),
+                )
+                AnimatedNumber(
+                    stringResource(R.string.total_return) + " " +
+                        Privacy.money(heroReturn?.toDouble(), summary.currency, signed = true, enabled = mask),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (heroReturn == null) MaterialTheme.colorScheme.onSurfaceVariant else trendColor(heroReturn.signum() >= 0),
+                    modifier = Modifier.padding(top = 2.dp),
                 )
                 if (!summary.complete) {
                     if (summary.missingPrices.isNotEmpty()) {
@@ -617,11 +662,11 @@ private fun SummaryCard(summary: PortfolioAnalyticsSummary, mask: Boolean, unava
                 add(SummaryStat(labelFees, Privacy.money(summary.fees?.toDouble(), summary.currency, enabled = mask)))
             }
             // Each figure gets its own card, two equal columns per row with equal heights.
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 stats.chunked(2).forEach { row ->
                     Row(
                         Modifier.fillMaxWidth().height(IntrinsicSize.Min),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         row.forEach { stat -> SummaryStatCard(stat, Modifier.weight(1f).fillMaxHeight()) }
                         if (row.size < 2) Spacer(Modifier.weight(1f).fillMaxHeight())
@@ -641,39 +686,42 @@ private data class SummaryStat(
 
 @Composable
 private fun SummaryStatCard(stat: SummaryStat, modifier: Modifier = Modifier) {
+    StatTile(stat.label, stat.termId, modifier) {
+        AnimatedNumber(
+            stat.value,
+            style = MaterialTheme.typography.titleMedium,
+            color = stat.color ?: MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/**
+ * One compact tile: a fixed 24dp label row (label plus an optional info icon), a 2dp gap, then
+ * the value. Every tile uses it, so labels and values line up across the grid.
+ */
+@Composable
+private fun StatTile(label: String, termId: String?, modifier: Modifier = Modifier, value: @Composable ColumnScope.() -> Unit) {
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = modifier,
     ) {
-        Column(Modifier.fillMaxWidth().padding(16.dp)) {
-            // Every card gives its header the same height, so a row with an info button is not
-            // taller than one without; the button's width is reserved before the label is laid out.
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = 36.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+        Column(Modifier.fillMaxWidth().padding(12.dp)) {
+            Row(Modifier.fillMaxWidth().height(24.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    stat.label,
+                    label,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                Box(Modifier.width(36.dp), contentAlignment = Alignment.Center) {
-                    if (stat.termId != null) InfoTerm(stat.termId, Modifier.size(36.dp))
-                }
+                if (termId != null) InfoTerm(termId, Modifier.size(24.dp))
             }
-            Spacer(Modifier.height(6.dp))
-            Text(
-                stat.value,
-                style = MaterialTheme.typography.bodyLarge,
-                color = stat.color ?: MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.heightIn(min = 24.dp),
-            )
+            Spacer(Modifier.height(2.dp))
+            value()
         }
     }
 }
@@ -689,10 +737,12 @@ private fun PortfolioAlertsCard(
     onEdit: (PriceAlert) -> Unit,
     onToggle: (Long, Boolean) -> Unit,
     onDelete: (PriceAlert) -> Unit,
+    onHistory: () -> Unit,
 ) {
     val text3 = LocalPalette.current.text3
-    SectionCard {
+    SectionCard(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)) {
         CardTitle(stringResource(R.string.portfolio_alerts)) {
+            TextButton(onClick = onHistory) { Text(stringResource(R.string.alert_history)) }
             if (canAdd) {
                 TextButton(onClick = onAdd) {
                     AppIcon(R.drawable.ic_add, null, Modifier.size(18.dp), tint = LocalContentColor.current)
@@ -719,7 +769,7 @@ private fun PortfolioAlertsCard(
         alerts.forEach { a ->
             RowDivider()
             Row(
-                Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable { onEdit(a) },
+                Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable { onEdit(a) },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
@@ -767,6 +817,7 @@ private fun portfolioAlertStatus(a: PriceAlert): String = when {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AllocationCard(
+    holdings: List<HoldingAnalytics>,
     allocation: AllocationResult,
     dimension: AllocationDimension,
     hasCountry: Boolean,
@@ -780,7 +831,7 @@ private fun AllocationCard(
     }
     SectionCard {
         CardTitle(stringResource(R.string.portfolio_allocation)) { InfoTerm("allocation") }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             AllocationDimension.entries.filter { it != AllocationDimension.COUNTRY || hasCountry }.forEach { value ->
                 FilterChip(
                     selected = value == dimension,
@@ -841,9 +892,13 @@ private fun AllocationCard(
                             )
                         }
                     }
+                    if (!mask) AllocationBreakdown(holdings, dimension)
                 }
             }
-            Column(Modifier.padding(top = 8.dp)) {
+            Row(
+                Modifier.fillMaxWidth().padding(top = 8.dp).horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 allocation.slices.forEach { slice ->
                     LegendRow(
                         slice = slice,
@@ -879,7 +934,21 @@ private fun Donut(
     val description = stringResource(R.string.portfolio_allocation)
     val total = allocation.total?.toDouble() ?: return
     val slices = allocation.slices
-    Box(modifier, contentAlignment = Alignment.Center) {
+    val colors = LocalPalette.current.categories
+    val reduced = rememberReducedMotion()
+    var revealed by rememberSaveable { mutableStateOf(false) }
+    val degrees = remember { Animatable(if (revealed || reduced) 360f else 0f) }
+    LaunchedEffect(revealed, reduced) {
+        if (reduced) degrees.snapTo(360f)
+        else if (revealed) degrees.animateTo(360f, tween(700, easing = LinearOutSlowInEasing))
+    }
+    // Window bounds are clipped by the lazy viewport, including during prefetch.
+    Box(
+        modifier.onGloballyPositioned { coordinates ->
+            if (!revealed && !coordinates.boundsInWindow().isEmpty) revealed = true
+        },
+        contentAlignment = Alignment.Center,
+    ) {
         Canvas(
             Modifier.fillMaxSize().semantics { contentDescription = description }
                 .pointerInput(allocation.dimension, slices) {
@@ -910,9 +979,9 @@ private fun Donut(
             slices.forEach { slice ->
                 val sweep = (slice.percent.toDouble() / 100.0 * 360.0).toFloat()
                 drawArc(
-                    color = SliceColors[slice.colorIndex % SliceColors.size].copy(alpha = if (selected == null || slice.key == selected) 1f else 0.35f),
+                    color = colors[slice.colorIndex % colors.size].copy(alpha = if (selected == null || slice.key == selected) 1f else 0.35f),
                     startAngle = start,
-                    sweepAngle = sweep,
+                    sweepAngle = (degrees.value - (start + 90f)).coerceIn(0f, sweep),
                     useCenter = false,
                     // Inset by half the widest stroke so the ring stays inside the canvas.
                     topLeft = Offset(size.width / 2f - radius + stroke * 0.56f, size.height / 2f - radius + stroke * 0.56f),
@@ -948,20 +1017,21 @@ private fun LegendRow(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
+    val colors = LocalPalette.current.categories
     Row(
-        Modifier.fillMaxWidth()
+        Modifier.heightIn(min = 40.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(if (selected) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent)
             .clickable(onClick = onClick)
             .padding(horizontal = 6.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(9.dp).clip(CircleShape).background(SliceColors[slice.colorIndex % SliceColors.size]))
+        Box(Modifier.size(9.dp).clip(CircleShape).background(colors[slice.colorIndex % colors.size]))
         Spacer(Modifier.width(8.dp))
         Text(
             sliceLabel(slice, dimension),
             style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.padding(end = 8.dp),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -974,7 +1044,6 @@ private fun LegendRow(
         Text(
             Privacy.money(slice.value.toDouble(), home, enabled = mask),
             style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.width(88.dp),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -1017,13 +1086,13 @@ private fun ReturnCards(
                 status ?: returnIssueLabel(performance.twrIssue), mask, Modifier.weight(1f),
             )
             ReturnStat(
-                R.string.portfolio_xirr, "money_weighted_return", performance.xirr,
+                R.string.portfolio_xirr, "money_weighted_return", performance.xirr?.takeIf(PortfolioReturns::isValidXirr),
                 status ?: returnIssueLabel(performance.xirrIssue), mask, Modifier.weight(1f),
             )
         }
         val from = performance.from
         val to = performance.to
-        if (performance.shortened && from != null && to != null && (performance.twr != null || performance.xirr != null)) {
+        if (performance.shortened && from != null && to != null && (performance.twr != null || performance.xirr?.takeIf(PortfolioReturns::isValidXirr) != null)) {
             val formatter = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
             Text(
                 stringResource(R.string.portfolio_return_partial_period, from.format(formatter), to.format(formatter)),
@@ -1044,15 +1113,15 @@ private fun returnIssueLabel(issue: PortfolioReturnIssue?): Int = when (issue) {
 @Composable
 private fun ReturnStat(label: Int, term: String, value: Double?, reason: Int, mask: Boolean, modifier: Modifier) {
     val percent = value?.times(100)?.takeIf(Double::isFinite)
-    SectionCard(modifier) {
-        CardTitle(stringResource(label)) { InfoTerm(term) }
-        Text(
+    StatTile(stringResource(label), term, modifier) {
+        AnimatedNumber(
             Privacy.masked(
                 mask,
                 percent?.let { Fmt.percent(it) }
                     ?: stringResource(R.string.portfolio_return_unavailable),
             ),
             style = MaterialTheme.typography.titleMedium,
+            maxLines = 1,
         )
         if (percent == null) {
             Text(
@@ -1076,8 +1145,9 @@ private fun PerformanceCard(
     comparisonFinished: Boolean,
 ) {
     SectionCard {
-        CardTitle(stringResource(R.string.portfolio_performance))
-        if (!unavailable) BenchmarkPicker(benchmark, onBenchmark)
+        CardTitle(stringResource(R.string.portfolio_performance)) {
+            if (!unavailable) BenchmarkPicker(benchmark, onBenchmark)
+        }
         if (unavailable) {
             Text(
                 stringResource(R.string.portfolio_ledger_unavailable),
@@ -1086,9 +1156,7 @@ private fun PerformanceCard(
                 modifier = Modifier.padding(vertical = 16.dp),
             )
         } else when (load) {
-            HistoryLoad.Loading -> Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
-            }
+            HistoryLoad.Loading -> SkeletonBlock(Modifier.fillMaxWidth().height(120.dp), RoundedCornerShape(16.dp))
             HistoryLoad.Empty -> Text(
                 stringResource(R.string.portfolio_history_empty),
                 style = MaterialTheme.typography.bodyMedium,
@@ -1102,7 +1170,15 @@ private fun PerformanceCard(
                 modifier = Modifier.padding(vertical = 16.dp),
             )
             is HistoryLoad.Ready -> {
-                HistoryChart(load.history, mask, home, benchmark, comparison)
+                // Keep the existing value/contributions chart when no overlay is selected.
+                // The S&P comparison uses its own percentage axis in that case.
+                if (benchmark == null || comparison == null) HistoryChart(load.history, mask, home, null, null)
+                if (comparison != null) {
+                    val label = if (benchmark == null || benchmark == "^GSPC") {
+                        stringResource(R.string.portfolio_benchmark_sp500)
+                    } else benchmark
+                    HistoryChart(load.history, mask, home, label, comparison, compact = benchmark == null)
+                }
                 if (benchmark != null && comparison == null) {
                     Text(
                         stringResource(if (comparisonFinished) R.string.portfolio_benchmark_unavailable else R.string.portfolio_benchmark_loading),
@@ -1129,6 +1205,7 @@ private fun HistoryChart(
     home: String,
     benchmark: String?,
     comparison: PortfolioComparison?,
+    compact: Boolean = false,
 ) {
     if (history.points.size < 2) return
     val valueColor = LocalPalette.current.upLine
@@ -1152,7 +1229,12 @@ private fun HistoryChart(
             LegendDot(overlayColor, benchmark.orEmpty(), false, Fmt.percent(overlay.lastOrNull()))
         }
     }
-    Canvas(Modifier.fillMaxWidth().height(150.dp).padding(top = 8.dp)) {
+    val chartLabel = if (comparison == null) stringResource(R.string.portfolio_value)
+    else stringResource(R.string.portfolio_value_change) + " · " + benchmark.orEmpty()
+    Canvas(
+        Modifier.fillMaxWidth().height(if (compact) 84.dp else 160.dp).padding(top = 8.dp)
+            .semantics { contentDescription = chartLabel },
+    ) {
         fun x(i: Int): Float = size.width * i / (history.points.size - 1).coerceAtLeast(1)
         fun y(v: Double): Float = (size.height * (1 - (v - min) / (max - min))).toFloat()
         fun line(series: List<Double?>, color: Color, dashed: Boolean) {
@@ -1215,13 +1297,17 @@ private fun HoldingRow(
     onClick: () -> Unit,
     onActions: () -> Unit,
 ) {
+    val valueFlash = rememberPriceFlash(
+        price = if (mask) null else holding.marketValue?.toDouble(),
+        resetKey = holding.symbol to mask,
+    )
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(displaySymbol(holding.symbol), style = MaterialTheme.typography.titleSmall, maxLines = 1)
@@ -1239,6 +1325,7 @@ private fun HoldingRow(
                         Privacy.money(holding.marketValue?.toDouble(), home, enabled = mask),
                         style = MaterialTheme.typography.bodyLarge,
                         maxLines = 1,
+                        modifier = Modifier.priceFlashBackground(valueFlash, 6.dp),
                     )
                     val gain = holding.unrealized
                     val percent = returnPercent(gain, holding.costBasis)
@@ -1301,7 +1388,7 @@ private fun HoldingActionsSheet(
             modifier = Modifier.padding(top = 2.dp, bottom = 8.dp),
         )
         // Dividend reinvestment: a recorded dividend also buys the shares its cash would buy.
-        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(stringResource(R.string.reinvest_dividends), style = MaterialTheme.typography.bodyLarge)
                 Text(
@@ -1321,7 +1408,7 @@ private fun HoldingActionsSheet(
 @Composable
 private fun SheetAction(label: String, color: Color = MaterialTheme.colorScheme.onSurface, onClick: () -> Unit) {
     Box(
-        Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(onClick = onClick),
+        Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable(onClick = onClick),
         contentAlignment = Alignment.CenterStart,
     ) {
         Text(label, style = MaterialTheme.typography.bodyLarge, color = color)
@@ -1377,7 +1464,7 @@ private fun PortfolioHoldingSheet(
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
         )
-        Row(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalArrangement = Arrangement.End) {
+        Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.End) {
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
             Button(
                 onClick = {
@@ -1508,4 +1595,68 @@ private fun transactionSourceLabel(source: TransactionSource): Int = when (sourc
     TransactionSource.IMPORTED -> R.string.tx_source_imported
     TransactionSource.MIGRATED -> R.string.tx_source_migrated
     TransactionSource.DRIP -> R.string.tx_source_drip
+}
+
+@Composable
+private fun AllocationBreakdown(holdings: List<HoldingAnalytics>, selected: AllocationDimension) {
+    val breakdown = remember(holdings, selected) {
+        val hasSector = holdings.any { it.sector.isNotBlank() || it.sectorWeights.isNotEmpty() }
+        val bySector = hasSector && selected != AllocationDimension.SECTOR
+        PortfolioAnalytics.allocation(holdings, if (bySector) AllocationDimension.SECTOR else AllocationDimension.ASSET_TYPE)
+    }
+    val slices = breakdown.slices.filter { it.percent.toFloat() > 0f }
+    if (slices.isEmpty()) return
+    val colors = LocalPalette.current.categories
+    val label = allocationDimensionLabel(breakdown.dimension)
+    val detail = slices.map { sliceLabel(it, breakdown.dimension) + " " + Fmt.percent(it.percent.toDouble(), signed = false) }
+    Text(label, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 6.dp))
+    Row(
+        Modifier.fillMaxWidth().height(10.dp).clip(CircleShape)
+            .semantics { contentDescription = detail.joinToString() },
+    ) {
+        slices.forEach { slice ->
+            Box(Modifier.weight(slice.percent.toFloat()).fillMaxHeight().background(colors[slice.colorIndex % colors.size]))
+        }
+    }
+    Text(detail.first(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
+private fun HoldingContributions(holdings: List<HoldingAnalytics>, home: String) {
+    val ranked = remember(holdings) {
+        holdings.mapNotNull { holding -> holding.dayChange?.let { displaySymbol(holding.symbol) to it } }
+            .sortedByDescending { it.second.abs() }
+    }
+    val peak = ranked.firstOrNull()?.second?.abs()?.toDouble() ?: return
+    SectionCard {
+        CardTitle(stringResource(R.string.portfolio_day_change))
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            listOfNotNull(
+                ranked.firstOrNull { it.second.signum() > 0 },
+                ranked.firstOrNull { it.second.signum() < 0 },
+            ).forEach { (symbol, amount) ->
+                val up = amount.signum() > 0
+                val label = stringResource(if (up) R.string.movers_gainers else R.string.movers_losers)
+                Text("$label · $symbol", color = trendColor(up), style = MaterialTheme.typography.titleSmall)
+            }
+        }
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            ranked.forEach { (symbol, amount) ->
+                val value = Fmt.money(amount.toDouble(), home, signed = true)
+                val color = if (amount.signum() == 0) MaterialTheme.colorScheme.onSurfaceVariant else trendColor(amount.signum() > 0)
+                Column(
+                    Modifier.clearAndSetSemantics { contentDescription = "$symbol $value" },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Canvas(Modifier.width(46.dp).height(64.dp)) {
+                        val extent = if (peak > 0) (amount.toDouble() / peak).toFloat() else 0f
+                        drawLine(color.copy(alpha = 0.5f), Offset(0f, center.y), Offset(size.width, center.y))
+                        drawLine(color, center, Offset(center.x, center.y * (1f - extent)), 14.dp.toPx())
+                    }
+                    Text(symbol, style = MaterialTheme.typography.labelMedium)
+                    Text(value, style = MaterialTheme.typography.bodySmall, color = color)
+                }
+            }
+        }
+    }
 }

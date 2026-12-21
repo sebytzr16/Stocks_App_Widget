@@ -3,6 +3,7 @@ package io.github.sebytzr16.stockwidget.data
 import io.github.sebytzr16.stockwidget.core.Codec
 import io.github.sebytzr16.stockwidget.core.MarketData
 import io.github.sebytzr16.stockwidget.core.YahooClient
+import io.github.sebytzr16.stockwidget.core.testYahooClient
 import io.github.sebytzr16.stockwidget.core.provider.ProviderError
 import io.github.sebytzr16.stockwidget.core.provider.ProviderResult
 import io.github.sebytzr16.stockwidget.core.provider.YahooProvider
@@ -17,7 +18,11 @@ class RefreshResultTest {
         val now = 10_000L
         val succeeded = """{"chart":{"result":[{"meta":{"regularMarketPrice":100}}]}}"""
         val provider = YahooProvider(
-            YahooClient(YahooClient.USER_AGENT, { now }, { error("Unexpected inline retry") }, { 0L }) { url ->
+            testYahooClient(
+                now = { now },
+                sleep = { error("Unexpected inline retry") },
+                jitter = { 0L },
+            ) { url ->
                 if ("range=5d" in url) YahooClient.Response(429, retryAfter = "20")
                 else YahooClient.Response(200, succeeded)
             },

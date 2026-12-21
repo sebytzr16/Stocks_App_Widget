@@ -1,6 +1,8 @@
 package io.github.sebytzr16.stockwidget.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
 
@@ -44,5 +46,28 @@ class DataStatusTest {
         assertEquals(DataStatus.CURRENT, quoteDataStatus(crypto, now, refreshMinutes = 30))
         assertEquals(DataStatus.UNAVAILABLE, quoteDataStatus(quote.copy(price = 0.0), now, refreshMinutes = 30))
         assertEquals(DataStatus.UNAVAILABLE, quoteDataStatus(null, now, refreshMinutes = 30))
+    }
+
+    @Test
+    fun liveQuoteRequiresFreshTradeAndFetchStampsWhileMarketOpen() {
+        val live = quote.copy(type = "CRYPTOCURRENCY", regular = null, marketTime = now - 5_000L, fetchedAt = now)
+        assertTrue(isLiveQuote(live, now, refreshMinutes = RefreshSchedule.LIVE))
+        assertTrue(isLiveQuote(quote, now, refreshMinutes = RefreshSchedule.LIVE))
+
+        // A failed refresh (old fetch time) or a halted/delayed feed (old trade time) is not live.
+        assertFalse(isLiveQuote(live.copy(fetchedAt = now - 9 * minute), now, refreshMinutes = RefreshSchedule.LIVE))
+        assertFalse(isLiveQuote(live.copy(marketTime = now - 9 * minute), now, refreshMinutes = RefreshSchedule.LIVE))
+        assertFalse(isLiveQuote(quote.copy(marketTime = now - 9 * minute), now, refreshMinutes = RefreshSchedule.LIVE))
+
+        // Missing or future stamps cannot prove a trade is live.
+        assertFalse(isLiveQuote(live.copy(marketTime = 0L), now, refreshMinutes = RefreshSchedule.LIVE))
+        assertFalse(isLiveQuote(live.copy(fetchedAt = 0L), now, refreshMinutes = RefreshSchedule.LIVE))
+        assertFalse(isLiveQuote(live.copy(marketTime = now + minute), now, refreshMinutes = RefreshSchedule.LIVE))
+
+        // Closed markets and missing/zero prices never show Live.
+        val closed = quote.copy(regular = Session(now - 10 * 3_600_000L, now - 9 * 3_600_000L))
+        assertFalse(isLiveQuote(closed, now, refreshMinutes = RefreshSchedule.LIVE))
+        assertFalse(isLiveQuote(live.copy(price = 0.0), now, refreshMinutes = RefreshSchedule.LIVE))
+        assertFalse(isLiveQuote(null, now, refreshMinutes = RefreshSchedule.LIVE))
     }
 }

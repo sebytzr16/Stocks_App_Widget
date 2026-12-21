@@ -14,7 +14,7 @@ import java.util.Locale
 import java.util.UUID
 import kotlin.math.abs
 
-enum class CsvField { DATE, SYMBOL, TYPE, QUANTITY, PRICE, COST, CURRENCY, FEES, FX, NOTE, STATUS, EXCHANGE }
+enum class CsvField { DATE, SYMBOL, TYPE, QUANTITY, PRICE, COST, CURRENCY, FEES, FX, FX_CURRENCY, NOTE, STATUS, EXCHANGE }
 
 enum class DecimalStyle { DOT, COMMA }
 
@@ -62,6 +62,8 @@ enum class CsvIssue {
     UNSUPPORTED_STATUS,
     /** A cash transfer or similar action the ledger has no record for; it is skipped. */
     IGNORED_ACTION,
+    /** A numeric value exceeds the ledger's safe precision or scale limit. */
+    VALUE_OUT_OF_RANGE,
 }
 
 /** One staged file row. Nothing is written until the caller commits the preview. */
@@ -183,6 +185,13 @@ data class CsvProfile(
     }
 }
 
+/** Use the same correction targets as withImport, including pending estimates. */
+private fun Ledger.importHistory(): List<Transaction> {
+    val reversed = transactions.filter { it.type == TransactionType.CORRECTION }
+        .mapNotNullTo(mutableSetOf()) { it.reversedId }
+    return transactions.filter { it.type != TransactionType.CORRECTION && !(it.isReconcilable && it.id in reversed) }
+}
+
 /** Builds the staged preview from a parsed table and the current ledger. */
 fun planImport(
     ledger: Ledger,
@@ -192,28 +201,24 @@ fun planImport(
     zone: ZoneId = ZoneId.systemDefault(),
     profile: CsvProfile = CsvProfile(),
 ): CsvImportPlan {
-    // Every trade row counts for duplicate detection, not only confirmed ones: importing an
-    // exported estimate or skipped row back must not create a second, confirmed copy of it.
-    val existing = ledger.transactions.filter { it.type != TransactionType.CORRECTION }
-    // A confirmed purchase that came from a recurring plan is still the app's record of that
-    // occurrence, so a broker row may replace it and keep its plan link instead of being
-    // rejected as a duplicate. An already imported row is not proposed again.
-    val recurring = ledger.transactions.filter { it.isReconcilable }
-    val reversed = ledger.transactions.filter { it.type == TransactionType.CORRECTION }
-        .mapNotNull { it.reversedId }.toSet()
+    // Older transaction exports used dot decimals but did not escape text.
+    val escaped = table.headers == CsvExport.HEADER || table.headers == CsvExport.HOLDINGS_HEADER
+    val style = if (table.usesDotDecimals(profile)) DecimalStyle.DOT else decimalStyle
+    val existing = ledger.importHistory()
+    val recurring = existing.filter { it.isReconcilable }
     val typeColumn = mapping.column(CsvField.TYPE)
     val rows = mutableListOf<CsvImportRow>()
     val seenInFile = mutableListOf<Transaction>()
+    val matchedEstimateIds = mutableSetOf<String>()
     var inferredType = false
     table.rows.forEachIndexed { index, cells ->
         if (cells.all { it.isBlank() }) return@forEachIndexed
         val line = table.lines.getOrElse(index) { index + 2 }
-        fun cell(field: CsvField): String? =
-            mapping.column(field)?.let { cells.getOrNull(it)?.trim() }?.takeIf { it.isNotEmpty() }
-
-        // A preset-internal column the mapping dialog does not expose (time, fallbacks, ids).
         fun raw(index: Int?): String? =
             index?.let { cells.getOrNull(it)?.trim() }?.takeIf { it.isNotEmpty() }
+                ?.let { if (escaped) CsvExport.unescapeText(it) else it }
+
+        fun cell(field: CsvField): String? = raw(mapping.column(field))
 
         val rawSymbol = cell(CsvField.SYMBOL).orEmpty()
         val currency = (cell(CsvField.CURRENCY) ?: raw(profile.currencyFallbackColumn))
@@ -240,13 +245,14 @@ fun planImport(
         val costText = cell(CsvField.COST)
         val feesText = cell(CsvField.FEES)
         val fxText = cell(CsvField.FX)
-        val rawQuantity = quantityText?.let { CsvNumbers.parse(it, decimalStyle) }
-        val price = priceText?.let { CsvNumbers.parse(it, decimalStyle) }
-        val cost = costText?.let { CsvNumbers.parse(it, decimalStyle) }
-        val parsedFees = feesText?.let { CsvNumbers.parse(it, decimalStyle) }
+        val fxCurrency = cell(CsvField.FX_CURRENCY)?.let(::normalizeCurrency).orEmpty()
+        val rawQuantity = quantityText?.let { CsvNumbers.parse(it, style) }
+        val price = priceText?.let { CsvNumbers.parse(it, style) }
+        val cost = costText?.let { CsvNumbers.parse(it, style) }
+        val parsedFees = feesText?.let { CsvNumbers.parse(it, style) }
         // Some brokers write a commission as a negative cash flow; the ledger stores its size.
         val fees = if (profile.feesAreCharges) parsedFees?.abs() else parsedFees
-        val fx = fxText?.let { CsvNumbers.parse(it, decimalStyle) }
+        val fx = fxText?.let { CsvNumbers.parse(it, style) }
         val status = CsvStatuses.parse(cell(CsvField.STATUS))
         // A broker action column is read first, then the broker-specific fallback column.
         val action = cell(CsvField.TYPE) ?: raw(profile.typeFallbackColumn)
@@ -322,6 +328,7 @@ fun planImport(
                 currency = currency,
                 fees = fees ?: BigDecimal.ZERO,
                 fxRate = fx,
+                fxCurrency = fxCurrency,
                 note = cell(CsvField.NOTE),
                 brokerRef = raw(profile.brokerRefColumn),
             )
@@ -339,16 +346,18 @@ fun planImport(
                     TransactionDraftError.AMOUNT_REQUIRED -> CsvIssue.MISSING_AMOUNT
                     // A broker file may omit the currency; the ledger accepts a blank one.
                     TransactionDraftError.CURRENCY_REQUIRED -> null
+                    TransactionDraftError.VALUE_OUT_OF_RANGE -> CsvIssue.VALUE_OUT_OF_RANGE
                 }
                 if (issue != null && issue !in issues) issues += issue
             }
         }
         val candidate = draft?.takeIf { issues.isEmpty() }
-        val reconcile = candidate?.let { findEstimate(recurring, it, reversed) }
+        val reconcile = candidate?.let { findEstimate(recurring.filterNot { it.id in matchedEstimateIds }, it) }
+        if (reconcile != null) matchedEstimateIds += reconcile.id
         // A row matched to an estimate is a reconciliation, not a duplicate: the estimate is
         // reversed in the same commit. Any other repeat of an existing live row is a duplicate.
         val duplicate = candidate != null && reconcile == null &&
-            (existing.any { isDuplicate(it, candidate) || (it.isOpenEstimate && matchesEstimate(it, candidate)) } ||
+            (existing.any { !it.isOpenEstimate && isDuplicate(it, candidate) } ||
                 seenInFile.any { isDuplicate(it, candidate) })
         if (candidate != null) candidate.toTransaction("file-$index")?.let { seenInFile += it }
         rows += CsvImportRow(line, draft, issues, duplicate, reconcile)
@@ -361,7 +370,7 @@ fun planImport(
         rows = rows,
         mapping = mapping,
         delimiter = table.delimiter,
-        decimalStyle = decimalStyle,
+        decimalStyle = style,
         source = profile.source,
         assumedType = if (typeColumn == null) profile.assumedType else null,
         needsTypeConfirmation = needsTypeConfirmation,
@@ -374,14 +383,20 @@ fun CsvImportPlan.selection(
     idFactory: () -> String = { UUID.randomUUID().toString() },
 ): CsvImportSelection {
     val chosen = importable
-    return CsvImportSelection(
-        transactions = chosen.mapNotNull { row ->
-            val occurrenceId = row.reconcile?.occurrenceId?.takeIf { row.line in reconcileLines }
-            row.toTransaction(idFactory(), occurrenceId)
-        },
-        reconcileEstimateIds = chosen.filter { it.line in reconcileLines }
-            .mapNotNull { it.reconcile?.id }.toSet(),
-    )
+    val claimed = mutableSetOf<String>()
+    val claimedReconciles = mutableSetOf<String>()
+    val transactions = mutableListOf<Transaction>()
+    val reconcileIds = mutableSetOf<String>()
+    for (row in chosen) {
+        val reconcile = row.reconcile?.takeIf { row.line in reconcileLines }
+        if (reconcile != null && !claimedReconciles.add(reconcile.id)) continue
+        val occurrenceId = reconcile?.occurrenceId
+        if (occurrenceId != null && !claimed.add(occurrenceId)) continue
+        val transaction = row.toTransaction(idFactory(), occurrenceId) ?: continue
+        transactions += transaction
+        reconcile?.id?.let { reconcileIds += it }
+    }
+    return CsvImportSelection(transactions, reconcileIds)
 }
 
 /**
@@ -390,7 +405,7 @@ fun CsvImportPlan.selection(
  * stale preview cannot write a second copy. Rows being reconciled are passed in [ignoreIds].
  */
 fun Ledger.duplicateImportRows(rows: List<Transaction>, ignoreIds: Set<String> = emptySet()): List<Transaction> {
-    val existing = transactions.filter { it.type != TransactionType.CORRECTION && it.id !in ignoreIds }
+    val existing = importHistory().filterNot { it.id in ignoreIds }
     val accepted = mutableListOf<Transaction>()
     val duplicates = mutableListOf<Transaction>()
     for (row in rows) {
@@ -448,8 +463,8 @@ private val Transaction.isReconcilable: Boolean
     get() = isOpenEstimate ||
         (occurrenceId != null && status == TransactionStatus.CONFIRMED && source != TransactionSource.IMPORTED)
 
-private fun findEstimate(existing: List<Transaction>, draft: TransactionDraft, reversed: Set<String>): Transaction? =
-    existing.filter { t -> t.isReconcilable && t.id !in reversed && matchesEstimate(t, draft) }
+private fun findEstimate(existing: List<Transaction>, draft: TransactionDraft): Transaction? =
+    existing.filter { t -> matchesEstimate(t, draft) }
         .minByOrNull { abs(ChronoUnit.DAYS.between(it.localDate(), draft.localDate())) }
 
 /** A row can replace an estimate only when the trade itself (not just the cash) lines up. */
@@ -469,7 +484,7 @@ private fun matchesEstimate(t: Transaction, row: Transaction): Boolean =
         similarAmount(t.quantity, t.unitPrice, row.quantity, row.unitPrice)
 
 private fun compatibleCurrency(existing: String, draft: String): Boolean =
-    existing.isBlank() || draft.isBlank() || existing.equals(draft, ignoreCase = true)
+    existing.isBlank() || draft.isBlank() || normalizeCurrency(existing) == normalizeCurrency(draft)
 
 private fun similarAmount(
     estimateQuantity: BigDecimal?,
@@ -509,9 +524,13 @@ private fun localDate(millis: Long): LocalDate =
     Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalDate()
 
 private fun normalizeCurrency(raw: String): String = when {
-    raw.equals("GBp", ignoreCase = true) || raw.equals("GBX", ignoreCase = true) -> "GBp"
+    raw == "GBp" || raw.equals("GBX", ignoreCase = true) -> "GBp"
     else -> raw.uppercase(Locale.ROOT)
 }
+
+internal fun CsvTable.usesDotDecimals(profile: CsvProfile): Boolean =
+    profile.source == CsvSource.STOCK_WIDGET || headers == CsvExport.HEADER ||
+        headers == CsvExport.HEADER - "fxCurrency" || headers == CsvExport.HOLDINGS_HEADER
 
 /** CSV parsing, delimiter and decimal-style detection. */
 object CsvTables {
@@ -519,7 +538,12 @@ object CsvTables {
     fun parse(text: String, delimiter: Char? = null): CsvTable {
         val body = text.removePrefix("\uFEFF")
         val sep = delimiter ?: detectDelimiter(body)
-        val records = readRecords(body, sep)
+        if (body.length > MAX_TEXT_CHARS) return CsvTable(sep, emptyList(), emptyList())
+        val records = try {
+            readRecords(body, sep)
+        } catch (_: TableLimitException) {
+            return CsvTable(sep, emptyList(), emptyList())
+        }
         val headerIndex = headerIndex(records)
         val header = records.getOrNull(headerIndex)
         // Blank rows are kept so a reported line number matches the file; planImport skips them.
@@ -550,16 +574,26 @@ object CsvTables {
     }
 
     private const val HEADER_SCAN = 20
+    private const val MAX_TEXT_CHARS = 8 * 1024 * 1024
+    private const val MAX_RECORDS = 50_000
+    private const val MAX_CELLS = 256
+    private const val MAX_FIELD_CHARS = 1_000_000
+    private class TableLimitException : RuntimeException()
 
     /**
-     * The separator that splits the header record into the most fields. Only the header record is
-     * scored, so a data line full of semicolons inside a note cannot outvote the real commas, and a
-     * title line before the header (which has no separators) does not force a fallback.
+     * The separator that splits the header record into the most fields. Only the first few
+     * records are read, so a large file is never parsed three times just to find its delimiter,
+     * and a data line full of semicolons inside a note cannot outvote the real commas.
      */
     fun detectDelimiter(text: String): Char {
+        if (text.length > MAX_TEXT_CHARS) return ','
         val candidates = listOf(',', ';', '\t')
         val counts = candidates.associateWith { delimiter ->
-            val records = readRecords(text, delimiter)
+            val records = try {
+                readRecords(text, delimiter, maxRecords = HEADER_SCAN)
+            } catch (_: TableLimitException) {
+                emptyList()
+            }
             val header = records.getOrNull(headerIndex(records)) ?: return@associateWith 0
             (header.cells.size - 1).coerceAtLeast(0)
         }
@@ -595,7 +629,7 @@ object CsvTables {
 
     private class ParsedRecord(val cells: List<String>, val line: Int)
 
-    private fun readRecords(text: String, delimiter: Char): List<ParsedRecord> {
+    private fun readRecords(text: String, delimiter: Char, maxRecords: Int = MAX_RECORDS): List<ParsedRecord> {
         val records = mutableListOf<ParsedRecord>()
         var row = mutableListOf<String>()
         val field = StringBuilder()
@@ -605,7 +639,12 @@ object CsvTables {
         var recordLine = 1
         var line = 1
         var i = 0
+        fun append(c: Char) {
+            if (field.length >= MAX_FIELD_CHARS) throw TableLimitException()
+            field.append(c)
+        }
         fun endField() {
+            if (row.size >= MAX_CELLS) throw TableLimitException()
             row += field.toString()
             field.clear()
             started = false
@@ -616,16 +655,16 @@ object CsvTables {
             row = mutableListOf()
             recordLine = line
         }
-        while (i < text.length) {
+        while (i < text.length && records.size < maxRecords) {
             val c = text[i]
             when {
                 quoted && c == '"' && i + 1 < text.length && text[i + 1] == '"' -> {
-                    field.append('"'); i++
+                    append('"'); i++
                 }
                 quoted && c == '"' -> quoted = false
                 quoted -> {
                     if (c == '\n') line++
-                    field.append(c)
+                    append(c)
                 }
                 c == '"' && field.isEmpty() && !started -> {
                     quoted = true
@@ -638,13 +677,14 @@ object CsvTables {
                     endRow()
                 }
                 else -> {
-                    field.append(c)
+                    append(c)
                     started = true
                 }
             }
             i++
         }
-        if (field.isNotEmpty() || started || row.isNotEmpty()) endRow()
+        if (i < text.length && maxRecords >= MAX_RECORDS) throw TableLimitException()
+        if (records.size < maxRecords && (field.isNotEmpty() || started || row.isNotEmpty())) endRow()
         return records
     }
 }
@@ -659,7 +699,10 @@ object CsvNumbers {
     // A plain scientific literal as a spreadsheet writes it (1E+2); never a grouped value.
     private val EXPONENT = Regex("""^(\d+(?:\.\d+)?)[Ee]([+-]?\d+)$""")
 
+    private const val MAX_NUMBER_TEXT = 1024
+
     fun parse(text: String, style: DecimalStyle): BigDecimal? {
+        if (text.length > MAX_NUMBER_TEXT) return null
         var value = text.trim()
         if (value.isEmpty()) return null
         var negative = false
@@ -682,6 +725,7 @@ object CsvNumbers {
             val plain = mantissa.movePointRight(exponent).stripTrailingZeros().toPlainString()
             if (!NumericText.isFiniteNumber(plain)) return null
             val value = plain.toBigDecimalOrNull() ?: return null
+            if (!value.isLedgerAmount()) return null
             return if (negative) value.negate() else value
         }
         val normalized = when (style) {
@@ -696,6 +740,7 @@ object CsvNumbers {
         }
         if (!NumericText.isFiniteNumber(normalized)) return null
         val result = normalized.toBigDecimalOrNull() ?: return null
+        if (!result.isLedgerAmount()) return null
         return if (negative) result.negate() else result
     }
 }
@@ -1012,6 +1057,7 @@ object CsvMappingRules {
         CsvField.COST to listOf("bookvalue", "bookcost", "totalcost", "costbasis", "cost", "amount"),
         CsvField.CURRENCY to listOf("currency", "ccy", "cur"),
         CsvField.FEES to listOf("fee", "fees", "commission", "charge"),
+        CsvField.FX_CURRENCY to listOf("fxcurrency", "fxtarget", "homecurrency", "targetcurrency"),
         CsvField.FX to listOf("fx", "fxrate", "exchangerate", "conversionrate"),
         CsvField.NOTE to listOf("note", "notes", "comment", "description", "memo"),
         CsvField.STATUS to listOf("status", "state", "transactionstatus"),
@@ -1066,11 +1112,12 @@ object CsvMappingRules {
 
 private object NumericText {
     fun isFiniteNumber(value: String): Boolean {
-        if (value.isEmpty()) return false
+        if (value.isEmpty() || value.length > 258) return false
         var dot = false
+        var digits = 0
         for ((index, c) in value.withIndex()) {
             when {
-                c.isDigit() -> Unit
+                c.isDigit() -> if (++digits > 256) return false
                 c == '.' && !dot && index > 0 && index < value.lastIndex -> dot = true
                 else -> return false
             }

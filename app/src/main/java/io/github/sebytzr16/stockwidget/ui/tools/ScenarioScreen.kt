@@ -167,7 +167,7 @@ fun ScenarioScreen(vm: AppViewModel, onBack: () -> Unit) {
                 stringResource(R.string.scenario_disclaimer),
                 style = MaterialTheme.typography.bodySmall,
                 color = LocalPalette.current.text3,
-                modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 20.dp),
+                modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 16.dp),
             )
         }
     }

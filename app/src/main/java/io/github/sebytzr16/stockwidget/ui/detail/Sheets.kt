@@ -1,6 +1,7 @@
 package io.github.sebytzr16.stockwidget.ui.detail
 
 import android.content.Intent
+import android.os.Build
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -28,6 +29,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -50,6 +52,7 @@ import io.github.sebytzr16.stockwidget.core.Privacy
 import io.github.sebytzr16.stockwidget.core.alerts.AlertEngine
 import io.github.sebytzr16.stockwidget.core.ledger.HoldingInput
 import io.github.sebytzr16.stockwidget.core.Quote
+import io.github.sebytzr16.stockwidget.system.Notifier
 import io.github.sebytzr16.stockwidget.system.ShareCard
 import io.github.sebytzr16.stockwidget.ui.DetailUi
 import io.github.sebytzr16.stockwidget.ui.components.AppIcon
@@ -108,7 +111,7 @@ fun HoldingSheet(d: DetailUi, q: Quote, onSave: (HoldingInput?) -> Unit, onDismi
                 modifier = Modifier.padding(top = 4.dp),
             )
         }
-        Row(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (existing != null) {
                 TextButton(onClick = { onSave(null) }) { Text(stringResource(R.string.remove_position), color = MaterialTheme.colorScheme.error) }
             }
@@ -154,8 +157,15 @@ fun AlertSheet(
     kinds: List<AlertKind> = AlertKind.entries.filterNot { it.isPortfolio },
     // Hides the portfolio total in the sheet header when the user has hidden balances.
     privacyMask: Boolean = false,
+    // Whether the symbol has a held position with a known cost for the cost-basis kinds.
+    hasCostBasis: Boolean = false,
+    // Sets the alert's snooze-until time (epoch millis); null when snoozing is not offered.
+    onSnooze: ((Long) -> Unit)? = null,
 ) {
     val key = initial?.id
+    val context = LocalContext.current
+    val notificationsAllowed = remember(key) { Notifier.canNotify(context) }
+    val showNotificationsRationale = initial == null && Build.VERSION.SDK_INT >= 33 && !notificationsAllowed
     var confirmDelete by rememberSaveable(key) { mutableStateOf(false) }
     // A missing or unusable cached quote must not block editing a stored alert: the trigger
     // values come from the alert itself, and only the price-dependent hints and checks wait.
@@ -188,6 +198,18 @@ fun AlertSheet(
     }
     var rsiBelowText by rememberSaveable(key) {
         mutableStateOf(initialValue(AlertKind.RSI_BELOW) ?: Fmt.plain(RSI_BELOW_DEFAULT))
+    }
+    var trailingStopText by rememberSaveable(key) {
+        mutableStateOf(initialValue(AlertKind.TRAILING_STOP) ?: Fmt.plain(TRAILING_STOP_DEFAULT))
+    }
+    var trailingRiseText by rememberSaveable(key) {
+        mutableStateOf(initialValue(AlertKind.TRAILING_RISE) ?: Fmt.plain(TRAILING_RISE_DEFAULT))
+    }
+    var costGainText by rememberSaveable(key) {
+        mutableStateOf(initialValue(AlertKind.COST_GAIN) ?: Fmt.plain(COST_GAIN_DEFAULT))
+    }
+    var costLossText by rememberSaveable(key) {
+        mutableStateOf(initialValue(AlertKind.COST_LOSS) ?: Fmt.plain(COST_LOSS_DEFAULT))
     }
     var smaDays by rememberSaveable(key) {
         mutableStateOf(
@@ -230,6 +252,8 @@ fun AlertSheet(
         AlertKind.LOW_52W -> hasYearLow || initial?.kind == k
         AlertKind.EARNINGS -> hasEarnings || initial?.kind == k
         AlertKind.DIVIDEND -> hasDividend || initial?.kind == k
+        // Cost-basis alerts only make sense for a position with a known average cost.
+        AlertKind.COST_GAIN, AlertKind.COST_LOSS -> hasCostBasis || initial?.kind == k
         else -> true
     }
     val kindAvailable = available(kind)
@@ -243,6 +267,10 @@ fun AlertSheet(
         AlertKind.EARNINGS, AlertKind.DIVIDEND -> daysBeforeText
         AlertKind.RSI_ABOVE -> rsiAboveText
         AlertKind.RSI_BELOW -> rsiBelowText
+        AlertKind.TRAILING_STOP -> trailingStopText
+        AlertKind.TRAILING_RISE -> trailingRiseText
+        AlertKind.COST_GAIN -> costGainText
+        AlertKind.COST_LOSS -> costLossText
         else -> ""
     }
     val value = Fmt.parse(text)
@@ -322,6 +350,13 @@ fun AlertSheet(
             value == null || value < 1.0 || value > 99.0 -> stringResource(R.string.alert_error_rsi_level)
             else -> null
         }
+        kind == AlertKind.TRAILING_STOP || kind == AlertKind.TRAILING_RISE ||
+            kind == AlertKind.COST_GAIN || kind == AlertKind.COST_LOSS -> when {
+            text.isBlank() -> null
+            value == null || value <= 0.0 -> stringResource(R.string.alert_error_number)
+            value > 100.0 -> stringResource(R.string.alert_error_move)
+            else -> null
+        }
         kind == AlertKind.LADDER -> ladderError
         else -> null
     }
@@ -337,6 +372,8 @@ fun AlertSheet(
         AlertKind.LADDER -> ladderLevels != null
         AlertKind.RSI_ABOVE, AlertKind.RSI_BELOW -> value != null && value >= 1.0 && value <= 99.0
         AlertKind.MACD_BULLISH, AlertKind.MACD_BEARISH, AlertKind.SMA_ABOVE, AlertKind.SMA_BELOW -> true
+        AlertKind.TRAILING_STOP, AlertKind.TRAILING_RISE, AlertKind.COST_GAIN, AlertKind.COST_LOSS ->
+            value != null && value > 0.0 && value <= 100.0
     }
 
     Sheet(onDismiss) {
@@ -359,6 +396,7 @@ fun AlertSheet(
                 val reason = if (availableNow) null else when (option) {
                     AlertKind.EARNINGS -> stringResource(R.string.alert_date_unknown, stringResource(R.string.earnings))
                     AlertKind.DIVIDEND -> stringResource(R.string.alert_date_unknown, stringResource(R.string.dividend))
+                    AlertKind.COST_GAIN, AlertKind.COST_LOSS -> stringResource(R.string.alert_cost_unavailable)
                     else -> stringResource(R.string.alert_52w_unavailable)
                 }
                 FilterChip(
@@ -390,6 +428,7 @@ fun AlertSheet(
                 when (kind) {
                     AlertKind.EARNINGS -> stringResource(R.string.alert_date_unknown, stringResource(R.string.earnings))
                     AlertKind.DIVIDEND -> stringResource(R.string.alert_date_unknown, stringResource(R.string.dividend))
+                    AlertKind.COST_GAIN, AlertKind.COST_LOSS -> stringResource(R.string.alert_cost_unavailable)
                     else -> stringResource(R.string.alert_52w_unavailable)
                 },
                 style = MaterialTheme.typography.bodySmall,
@@ -504,11 +543,53 @@ fun AlertSheet(
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
                 modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
             )
+            kind == AlertKind.TRAILING_STOP || kind == AlertKind.TRAILING_RISE ||
+                kind == AlertKind.COST_GAIN || kind == AlertKind.COST_LOSS -> OutlinedTextField(
+                value = text,
+                onValueChange = {
+                    when (kind) {
+                        AlertKind.TRAILING_STOP -> trailingStopText = it
+                        AlertKind.TRAILING_RISE -> trailingRiseText = it
+                        AlertKind.COST_GAIN -> costGainText = it
+                        AlertKind.COST_LOSS -> costLossText = it
+                        else -> Unit
+                    }
+                },
+                label = {
+                    Text(
+                        stringResource(
+                            when (kind) {
+                                AlertKind.TRAILING_STOP -> R.string.field_trailing_stop
+                                AlertKind.TRAILING_RISE -> R.string.field_trailing_rise
+                                AlertKind.COST_GAIN -> R.string.field_cost_gain
+                                else -> R.string.field_cost_loss
+                            },
+                        ),
+                    )
+                },
+                suffix = { Text(stringResource(R.string.alert_unit_percent)) },
+                isError = error != null,
+                supportingText = {
+                    Text(
+                        error ?: stringResource(
+                            when (kind) {
+                                AlertKind.TRAILING_STOP -> R.string.alert_hint_trailing_stop
+                                AlertKind.TRAILING_RISE -> R.string.alert_hint_trailing_rise
+                                AlertKind.COST_GAIN -> R.string.alert_hint_cost_gain
+                                else -> R.string.alert_hint_cost_loss
+                            },
+                        ),
+                    )
+                },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+            )
             kind == AlertKind.VOLUME_SPIKE -> OutlinedTextField(
                 value = volumeText,
                 onValueChange = { volumeText = it },
                 label = { Text(stringResource(R.string.field_volume_ratio)) },
-                suffix = { Text("×") },
+                suffix = { Text(stringResource(R.string.alert_unit_multiple)) },
                 isError = error != null,
                 supportingText = { Text(error ?: stringResource(R.string.alert_hint_volume_spike)) },
                 singleLine = true,
@@ -541,7 +622,7 @@ fun AlertSheet(
                             },
                         )
                     },
-                    suffix = { Text(if (priceLike) currencyLabel(q.currency) else "%") },
+                    suffix = { Text(if (priceLike) currencyLabel(q.currency) else stringResource(R.string.alert_unit_percent)) },
                     isError = error != null,
                     supportingText = {
                         Text(
@@ -581,6 +662,39 @@ fun AlertSheet(
             checked = fireOnce,
             onChange = { fireOnce = it },
         )
+        if (showNotificationsRationale) {
+            Text(
+                stringResource(R.string.alert_notifications_rationale),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
+        if (initial != null && onSnooze != null) {
+            Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                Text(
+                    stringResource(R.string.alert_snooze),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        60 to R.string.alert_snooze_1h,
+                        240 to R.string.alert_snooze_4h,
+                        1_440 to R.string.alert_snooze_1d,
+                    ).forEach { (minutes, label) ->
+                        TextButton(onClick = { onSnooze(System.currentTimeMillis() + minutes * 60_000L) }) {
+                            Text(stringResource(label))
+                        }
+                    }
+                    if (initial.snoozedUntil > System.currentTimeMillis()) {
+                        TextButton(onClick = { onSnooze(0L) }) {
+                            Text(stringResource(R.string.alert_snooze_clear))
+                        }
+                    }
+                }
+            }
+        }
         Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.End) {
             if (onDelete != null && initial != null) {
                 TextButton(onClick = { confirmDelete = true }) { Text(stringResource(R.string.delete_alert)) }
@@ -654,6 +768,13 @@ internal const val VOLUME_SPIKE_MAX = 10.0
 /** The default RSI levels and the moving-average lengths the indicator alerts offer. */
 internal const val RSI_ABOVE_DEFAULT = 70.0
 internal const val RSI_BELOW_DEFAULT = 30.0
+
+/** Default percentages for the trailing-stop and cost-basis alerts. */
+internal const val TRAILING_STOP_DEFAULT = 10.0
+internal const val TRAILING_RISE_DEFAULT = 10.0
+internal const val COST_GAIN_DEFAULT = 20.0
+internal const val COST_LOSS_DEFAULT = 15.0
+
 internal val SMA_DAY_CHOICES = listOf(50, 200)
 
 @Composable
@@ -678,6 +799,10 @@ internal fun alertKindLabel(kind: AlertKind): String = stringResource(
         AlertKind.PORTFOLIO_ABOVE -> R.string.alert_kind_portfolio_above
         AlertKind.PORTFOLIO_BELOW -> R.string.alert_kind_portfolio_below
         AlertKind.PORTFOLIO_MOVE -> R.string.alert_kind_portfolio_move
+        AlertKind.TRAILING_STOP -> R.string.alert_kind_trailing_stop
+        AlertKind.TRAILING_RISE -> R.string.alert_kind_trailing_rise
+        AlertKind.COST_GAIN -> R.string.alert_kind_cost_gain
+        AlertKind.COST_LOSS -> R.string.alert_kind_cost_loss
     }
 )
 
@@ -711,7 +836,7 @@ fun ShareSheet(q: Quote, onCopied: () -> Unit, onDismiss: () -> Unit) {
 @Composable
 private fun ShareOption(@DrawableRes icon: Int, title: String, subtitle: String?, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable(onClick = onClick).padding(vertical = 8.dp),
+        Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable(onClick = onClick).padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {

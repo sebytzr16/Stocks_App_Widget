@@ -65,5 +65,19 @@ object Licenses {
             "https://github.com/stleary/JSON-java/blob/master/LICENSE",
             testOnly = true,
         ),
+        LicenseEntry(
+            "Robolectric",
+            "org.robolectric:robolectric",
+            "MIT License",
+            "https://opensource.org/licenses/MIT",
+            testOnly = true,
+        ),
+        LicenseEntry(
+            "Kotlin Coroutines Test",
+            "org.jetbrains.kotlinx:kotlinx-coroutines-test",
+            APACHE_2,
+            "https://github.com/Kotlin/kotlinx.coroutines/blob/master/LICENSE.txt",
+            testOnly = true,
+        ),
     )
 }

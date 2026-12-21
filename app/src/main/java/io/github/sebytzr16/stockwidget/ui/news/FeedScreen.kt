@@ -1,26 +1,28 @@
 package io.github.sebytzr16.stockwidget.ui.news
 
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -43,6 +45,7 @@ import io.github.sebytzr16.stockwidget.core.displaySymbol
 import io.github.sebytzr16.stockwidget.core.news.NewsFeed
 import io.github.sebytzr16.stockwidget.ui.AppViewModel
 import io.github.sebytzr16.stockwidget.ui.components.AppIcon
+import io.github.sebytzr16.stockwidget.ui.components.SkeletonBlock
 
 /**
  * The personal feed: news for the stocks the user watches or holds, merged and deduplicated,
@@ -82,10 +85,21 @@ fun FeedScreen(vm: AppViewModel, onBack: () -> Unit) {
             modifier = Modifier.padding(padding).fillMaxSize(),
         ) {
             when {
-                feed.items.isEmpty() && (feed.loading || feed.refreshing) -> Box(
-                    Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center,
-                ) { CircularProgressIndicator() }
+                feed.items.isEmpty() && (feed.loading || feed.refreshing) -> Column(
+                    Modifier.fillMaxSize().padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    repeat(4) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                SkeletonBlock(Modifier.fillMaxWidth().height(14.dp))
+                                SkeletonBlock(Modifier.fillMaxWidth(0.8f).height(14.dp))
+                                SkeletonBlock(Modifier.fillMaxWidth(0.35f).height(10.dp))
+                            }
+                            SkeletonBlock(Modifier.size(72.dp), RoundedCornerShape(10.dp))
+                        }
+                    }
+                }
                 feed.items.isEmpty() -> LazyColumn(Modifier.fillMaxSize()) {
                     // A scrollable item keeps nested-scroll events flowing, so pull to refresh works here too.
                     item("message") {
@@ -93,14 +107,23 @@ fun FeedScreen(vm: AppViewModel, onBack: () -> Unit) {
                             Modifier.fillParentMaxSize().padding(32.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text(
-                                stringResource(
-                                    if (feed.failedSymbols.isNotEmpty()) R.string.feed_failed else R.string.feed_empty
-                                ),
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center,
-                            )
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Text(
+                                    stringResource(
+                                        if (feed.failedSymbols.isNotEmpty()) R.string.feed_failed else R.string.feed_empty
+                                    ),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                )
+                                if (feed.failedSymbols.isNotEmpty()) {
+                                    TextButton(onClick = { vm.loadFeed(force = true) }) {
+                                        Text(stringResource(R.string.retry))
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -148,13 +171,16 @@ fun FeedScreen(vm: AppViewModel, onBack: () -> Unit) {
                             color = MaterialTheme.colorScheme.error,
                             modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                         )
+                        TextButton(onClick = { vm.loadFeed(force = true) }, modifier = Modifier.padding(horizontal = 8.dp)) {
+                            Text(stringResource(R.string.retry))
+                        }
                     }
                     if (shown.isEmpty()) item("no-match") {
                         Text(
                             stringResource(R.string.feed_filter_empty),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
                         )
                     }
                     items(shown) { item ->
@@ -183,7 +209,4 @@ private fun String.withSymbol(symbol: String): String {
 private fun String.withoutSymbol(symbol: String): String =
     split(',').filter { it.isNotBlank() && it != symbol }.joinToString(",")
 
-private fun openLink(context: Context, link: String): Boolean {
-    if (link.isBlank()) return false
-    return runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) }.isSuccess
-}
+private fun openLink(context: Context, link: String): Boolean = io.github.sebytzr16.stockwidget.core.SafeLinks.open(context, link)

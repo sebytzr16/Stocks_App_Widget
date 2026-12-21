@@ -85,7 +85,7 @@ internal class RecurringExecution(
                             null
                         }
                     } else null
-                    val row = estimateTransaction(plan, occurrence, history, now, fundingFx, homeFx)
+                    val row = estimateTransaction(plan, occurrence, history, now, fundingFx, homeFx, home)
                     if (row.status != TransactionStatus.PENDING || occurrence.session.end <= now) {
                         rows.add(occurrence to row)
                     }

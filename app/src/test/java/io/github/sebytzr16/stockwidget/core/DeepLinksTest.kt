@@ -40,4 +40,25 @@ class DeepLinksTest {
         assertEquals("stockwidget", DeepLinks.SCHEME)
         assertEquals("symbol", DeepLinks.HOST)
     }
+
+    @Test
+    fun sharedTextExtractsAPlausibleTicker() {
+        assertEquals("AAPL", DeepLinks.tickerFromSharedText("AAPL"))
+        assertEquals("AAPL", DeepLinks.tickerFromSharedText("  aapl  "))
+        assertEquals("AAPL", DeepLinks.tickerFromSharedText("AAPL is at \$227.48 (+1.2% today)"))
+        assertEquals("MSFT", DeepLinks.tickerFromSharedText("Look at \$MSFT today"))
+        assertEquals("NVDA", DeepLinks.tickerFromSharedText("https://finance.yahoo.com/quote/NVDA?p=NVDA"))
+        assertEquals("BRK.B", DeepLinks.tickerFromSharedText("BRK.B"))
+        assertEquals("^GSPC", DeepLinks.tickerFromSharedText("^GSPC"))
+        assertEquals("F", DeepLinks.tickerFromSharedText("F is at \$12.00 (+0.5% today)"))
+        assertEquals("TSLA", DeepLinks.tickerFromSharedText("TSLA: strong quarter"))
+    }
+
+    @Test
+    fun sharedTextWithoutASymbolIsIgnored() {
+        listOf(null, "", "   ", "hello world", "A great company", "javascript:alert(1)", "A".repeat(21),
+            "Price is \$180.00", "https://example.com/NEWS", "\$" + "A".repeat(21)).forEach {
+            assertEquals(it, null, DeepLinks.tickerFromSharedText(it))
+        }
+    }
 }

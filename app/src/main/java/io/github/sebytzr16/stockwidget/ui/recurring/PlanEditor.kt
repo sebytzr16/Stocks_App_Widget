@@ -25,12 +25,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.sebytzr16.stockwidget.R
+import io.github.sebytzr16.stockwidget.core.Fmt
 import io.github.sebytzr16.stockwidget.core.ledger.Cadence
 import io.github.sebytzr16.stockwidget.core.ledger.HolidayPolicy
 import io.github.sebytzr16.stockwidget.core.ledger.RecordingMode
 import io.github.sebytzr16.stockwidget.core.ledger.RecurringPlan
+import io.github.sebytzr16.stockwidget.core.ledger.isLedgerAmount
 import io.github.sebytzr16.stockwidget.core.recurring.calendar
 import io.github.sebytzr16.stockwidget.core.recurring.hasTradingCurrency
+import io.github.sebytzr16.stockwidget.core.recurring.sameAs
 import io.github.sebytzr16.stockwidget.data.Repository
 import io.github.sebytzr16.stockwidget.ui.components.SwitchRow
 import kotlinx.coroutines.launch
@@ -77,6 +80,7 @@ private fun HolidayPolicy.label() = when (this) {
 @Composable
 internal fun PlanEditor(repo: Repository, initial: RecurringPlan?, home: String, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
+    val locale = Locale.getDefault()
     var symbol by rememberSaveable { mutableStateOf(initial?.symbol.orEmpty()) }
     var market by remember { mutableStateOf(initial?.market) }
     var resolvedSymbol by remember { mutableStateOf(initial?.symbol.takeIf { initial?.market != null }) }
@@ -87,9 +91,13 @@ internal fun PlanEditor(repo: Repository, initial: RecurringPlan?, home: String,
     var zone by rememberSaveable { mutableStateOf(initial?.zone?.id.orEmpty()) }
     var expected by rememberSaveable { mutableStateOf(initial?.expectedTime?.toString() ?: "12:00") }
     var fixedShares by rememberSaveable { mutableStateOf(initial?.shares != null) }
-    var amount by rememberSaveable { mutableStateOf((initial?.shares ?: initial?.amountCash)?.toPlainString().orEmpty()) }
+    var amount by rememberSaveable {
+        mutableStateOf((initial?.shares ?: initial?.amountCash)?.let { planDecimalText(it, locale) }.orEmpty())
+    }
     var funding by rememberSaveable { mutableStateOf(initial?.fundingCurrency ?: home) }
-    var fees by rememberSaveable { mutableStateOf(initial?.estimatedFees?.toPlainString() ?: "0") }
+    var fees by rememberSaveable {
+        mutableStateOf(planDecimalText(initial?.estimatedFees ?: BigDecimal.ZERO, locale))
+    }
     var scale by rememberSaveable { mutableStateOf(initial?.fractionalScale?.toString() ?: "4") }
     var holiday by rememberSaveable { mutableStateOf(initial?.holidayPolicy ?: HolidayPolicy.NEXT) }
     var mode by rememberSaveable { mutableStateOf(initial?.mode ?: RecordingMode.CONFIRM) }
@@ -187,7 +195,7 @@ internal fun PlanEditor(repo: Repository, initial: RecurringPlan?, home: String,
                                     CadenceChoice.MONTHLY -> Cadence.Monthly
                                     CadenceChoice.CUSTOM -> Cadence.Custom(days.trim().toInt())
                                 }
-                                val value = requireNotNull(amount.recurringDecimal())
+                                val value = requireNotNull(amount.recurringDecimal(locale))
                                 RecurringPlan(
                                     id = initial?.id ?: UUID.randomUUID().toString(),
                                     symbol = ticker,
@@ -204,14 +212,14 @@ internal fun PlanEditor(repo: Repository, initial: RecurringPlan?, home: String,
                                     paused = initial?.paused ?: false,
                                     mode = mode,
                                     allowCloseFallback = closeFallback,
-                                    estimatedFees = requireNotNull(fees.recurringDecimal()),
+                                    estimatedFees = requireNotNull(fees.recurringDecimal(locale)),
                                     market = market,
                                     resumeAt = initial?.resumeAt,
                                 )
                             }.getOrNull()
                             when {
                                 valid == null -> error = R.string.recurring_invalid_plan
-                                valid == initial -> onDismiss()
+                                initial != null && valid.sameAs(initial) -> onDismiss()
                                 repo.saveRecurringPlan(valid, initial) -> onDismiss()
                                 else -> error = R.string.recurring_write_failed
                             }
@@ -254,8 +262,20 @@ private fun <T> RecurringMenu(
     }
 }
 
-private val decimalPattern = Regex("""(?:\d{1,36}(?:\.\d{0,36})?|\.\d{1,36})""")
-internal fun String.recurringDecimal(): BigDecimal? = trim().takeIf(decimalPattern::matches)?.toBigDecimalOrNull()
+/** Preserves the amount's scale so an unchanged 100.00 plan round-trips as the same value. */
+internal fun planDecimalText(value: BigDecimal, locale: Locale): String {
+    val separator = java.text.DecimalFormatSymbols.getInstance(locale).decimalSeparator
+    return value.toPlainString().replace('.', separator)
+}
+
+private val legacyDecimalPattern = Regex("""(?:\d{1,128}(?:\.\d{0,128})?|\.\d{1,128})""")
+
+internal fun String.recurringDecimal(locale: Locale = Locale.getDefault()): BigDecimal? {
+    val text = trim()
+    // Keep the pre-locale interpretation for a plain dot decimal such as German "1.234".
+    if (legacyDecimalPattern.matches(text)) return text.toBigDecimalOrNull()?.takeIf { it.isLedgerAmount() }
+    return Fmt.parseDecimal(text, locale)?.takeIf { it.isLedgerAmount() }
+}
 
 internal fun String.currencyCode(): String? = trim().uppercase(Locale.ROOT).let { code ->
     runCatching { Currency.getInstance(code).currencyCode }.getOrNull()

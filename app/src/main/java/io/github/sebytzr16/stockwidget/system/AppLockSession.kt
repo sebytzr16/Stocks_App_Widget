@@ -7,7 +7,9 @@ import androidx.compose.runtime.setValue
 import io.github.sebytzr16.stockwidget.core.appLockTimedOut
 
 /** In-memory authentication state shared across activity recreation in the same process. */
-internal class AppLockSession {
+internal class AppLockSession(
+    private val now: () -> Long = { SystemClock.elapsedRealtime() },
+) {
     var authenticated by mutableStateOf(false)
         private set
 
@@ -16,18 +18,18 @@ internal class AppLockSession {
 
     fun activityStarted() {
         if (startedActivities++ == 0) {
-            if (appLockTimedOut(backgroundedAt, SystemClock.elapsedRealtime())) authenticated = false
+            if (appLockTimedOut(backgroundedAt, now())) authenticated = false
             backgroundedAt = null
         }
     }
 
     fun activityStopped() {
-        if (--startedActivities == 0) backgroundedAt = SystemClock.elapsedRealtime()
+        if (--startedActivities == 0) backgroundedAt = now()
     }
 
     fun authenticate() {
         // A credential result can arrive before the activity starts.
-        if (startedActivities == 0) backgroundedAt = SystemClock.elapsedRealtime()
+        if (startedActivities == 0) backgroundedAt = now()
         authenticated = true
     }
 }

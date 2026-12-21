@@ -310,6 +310,7 @@ private fun errorMessage(errors: Set<TransactionDraftError>): String? = when {
     TransactionDraftError.FX_INVALID in errors -> stringResource(R.string.error_transaction_fx)
     TransactionDraftError.CURRENCY_REQUIRED in errors -> stringResource(R.string.error_transaction_currency)
     TransactionDraftError.AMOUNT_REQUIRED in errors -> stringResource(R.string.error_transaction_amount)
+    TransactionDraftError.VALUE_OUT_OF_RANGE in errors -> stringResource(R.string.error_transaction_value)
     else -> null
 }
 

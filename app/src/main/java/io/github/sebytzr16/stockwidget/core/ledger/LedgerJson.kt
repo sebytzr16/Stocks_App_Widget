@@ -37,7 +37,7 @@ internal class BoundedJson(
         return JsonDocument(root, embeddedLedger, tokens)
     }
 
-    private fun objectValue(depth: Int, capture: Boolean): JsonObjectSource {
+    private fun objectValue(depth: Int, capture: Boolean, longStrings: Boolean = false): JsonObjectSource {
         expect('{')
         space()
         val json = JSONObject()
@@ -59,13 +59,20 @@ internal class BoundedJson(
                         token(depth + 1)
                         objectValue(depth + 1, capture = true).also { embeddedLedger = it }.json
                     }
+                    key == "notes" && peek() == '{' -> {
+                        token(depth + 1)
+                        objectValue(depth + 1, capture = false, longStrings = true).json
+                    }
                     capture && key in ledgerCollections && peek() == '[' -> {
                         token(depth + 1)
                         val spans = mutableListOf<IntRange>()
                         arrayValue(depth + 1, spans).also { rows[key] = spans }
                     }
-                    else -> value(depth + 1, if (depth == 1 && key == "ct" && maxCiphertextChars > 0)
-                        maxCiphertextChars else MAX_FIELD_CHARS)
+                    else -> value(depth + 1, when {
+                        depth == 1 && key == "ct" && maxCiphertextChars > 0 -> maxCiphertextChars
+                        key == "note" || longStrings -> NOTE_FIELD_CHARS
+                        else -> MAX_FIELD_CHARS
+                    })
                 }
                 space()
                 json.put(key, value)
@@ -186,6 +193,8 @@ internal class BoundedJson(
 
     private companion object {
         const val MAX_FIELD_CHARS = 64 * 1024
+        // Notes are user text and may legitimately be larger; the total backup byte cap still applies.
+        const val NOTE_FIELD_CHARS = 8 * 1024 * 1024
         const val NUMBER_CHARS = "0123456789+-.eE"
         val NUMBER = Regex("-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?")
     }

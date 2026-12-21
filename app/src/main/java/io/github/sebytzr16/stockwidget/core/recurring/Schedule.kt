@@ -8,6 +8,7 @@ import io.github.sebytzr16.stockwidget.core.ledger.Ledger
 import io.github.sebytzr16.stockwidget.core.ledger.OccurrenceKey
 import io.github.sebytzr16.stockwidget.core.ledger.RecurringPlan
 import io.github.sebytzr16.stockwidget.core.ledger.TransactionStatus
+import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
@@ -23,6 +24,21 @@ data class ScheduledOccurrence(
 
 val OccurrenceKey.id: String get() = "$planId@$scheduledLocalDateTime"
 
+/** Numeric comparison so an unchanged amount with different trailing zeros is not a revision. */
+internal fun RecurringPlan.sameAs(other: RecurringPlan): Boolean =
+    id == other.id && symbol == other.symbol && cadence == other.cadence &&
+        startDate == other.startDate && endDate == other.endDate && zone == other.zone &&
+        expectedTime == other.expectedTime && fundingCurrency == other.fundingCurrency &&
+        fractionalScale == other.fractionalScale && holidayPolicy == other.holidayPolicy &&
+        paused == other.paused && mode == other.mode && allowCloseFallback == other.allowCloseFallback &&
+        market == other.market && resumeAt == other.resumeAt && cancelledAt == other.cancelledAt &&
+        superseded == other.superseded &&
+        sameAmount(amountCash, other.amountCash) && sameAmount(shares, other.shares) &&
+        estimatedFees.compareTo(other.estimatedFees) == 0
+
+private fun sameAmount(a: BigDecimal?, b: BigDecimal?): Boolean =
+    if (a == null || b == null) a == b else a.compareTo(b) == 0
+
 /** Preserve overdue slots from the old schedule while applying changes prospectively. */
 fun Ledger.updateRecurringPlan(
     plan: RecurringPlan,
@@ -30,15 +46,15 @@ fun Ledger.updateRecurringPlan(
     now: Long,
     revisionId: () -> String,
 ): Ledger {
-    if (isReadOnly || plan == previous) return this
+    if (isReadOnly || (previous != null && plan.sameAs(previous))) return this
     val existing = plans.firstOrNull { it.id == plan.id }
-    if (existing != previous || existing?.cancelledAt != null) return this
-    if (existing == null) return copy(plans = plans + plan)
+    if (existing == null) return if (previous == null) copy(plans = plans + plan) else this
+    if (previous == null || !existing.sameAs(previous) || existing.cancelledAt != null) return this
     val sameSchedule = existing.copy(
         paused = plan.paused, resumeAt = plan.resumeAt, cancelledAt = plan.cancelledAt,
         mode = plan.mode, estimatedFees = plan.estimatedFees, allowCloseFallback = plan.allowCloseFallback,
         fractionalScale = plan.fractionalScale, fundingCurrency = plan.fundingCurrency, market = plan.market,
-    ) == plan
+    ).sameAs(plan)
     val startsPause = !existing.paused && plan.paused
     if (sameSchedule && !startsPause) {
         val updated = if (existing.paused && !plan.paused) plan.copy(resumeAt = maxOf(now, plan.resumeAt ?: now))

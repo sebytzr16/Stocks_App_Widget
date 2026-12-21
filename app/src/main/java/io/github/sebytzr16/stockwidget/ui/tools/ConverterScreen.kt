@@ -102,7 +102,7 @@ fun ConverterScreen(vm: AppViewModel, onBack: () -> Unit) {
                     stringResource(R.string.converter_result),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 20.dp),
+                    modifier = Modifier.padding(top = 16.dp),
                 )
                 Text(
                     if (result == null) Fmt.UNAVAILABLE else Fmt.money(result.toDouble(), to),

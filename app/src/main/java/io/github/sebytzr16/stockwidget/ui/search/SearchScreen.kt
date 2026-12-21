@@ -25,10 +25,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -63,7 +63,6 @@ fun SearchScreen(vm: AppViewModel, onBack: () -> Unit, onOpen: (String) -> Unit)
     val keyboard = LocalSoftwareKeyboardController.current
 
     LaunchedEffect(Unit) { focus.requestFocus() }
-    DisposableEffect(Unit) { onDispose { vm.query.value = "" } }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -96,7 +95,7 @@ fun SearchScreen(vm: AppViewModel, onBack: () -> Unit, onOpen: (String) -> Unit)
                         unfocusedIndicatorColor = Color.Transparent,
                     ),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
+                    keyboardActions = KeyboardActions(onSearch = { keyboard?.hide(); vm.retrySearch() }),
                     modifier = Modifier.weight(1f).focusRequester(focus),
                 )
             }
@@ -116,7 +115,13 @@ fun SearchScreen(vm: AppViewModel, onBack: () -> Unit, onOpen: (String) -> Unit)
                         SuggestionChips(onAdd = vm::add, exclude = { it in tracked })
                     }
                 }
-                ui.failed -> item(key = "offline") { Message(stringResource(R.string.search_offline_title), stringResource(R.string.search_offline_text)) }
+                ui.failed -> item(key = "offline") {
+                    Message(
+                        stringResource(R.string.search_offline_title),
+                        stringResource(R.string.search_offline_text),
+                        action = { TextButton(onClick = vm::retrySearch) { Text(stringResource(R.string.retry)) } },
+                    )
+                }
                 !ui.loading && ui.query.isNotEmpty() && ui.results.isEmpty() -> item(key = "none") {
                     Message(stringResource(R.string.search_none_title, ui.query), stringResource(R.string.search_none_text))
                 }
@@ -139,8 +144,8 @@ private fun ResultRow(result: SearchResult, added: Boolean, onAdd: () -> Unit, o
     val palette = LocalPalette.current
     Row(
         Modifier.fillMaxWidth()
-            .clickable { if (added) onOpen() else onAdd() }
-            .heightIn(min = 64.dp)
+            .clickable { onOpen() }
+            .heightIn(min = 40.dp)
             .padding(start = 20.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -178,10 +183,11 @@ private fun ResultRow(result: SearchResult, added: Boolean, onAdd: () -> Unit, o
 }
 
 @Composable
-private fun Message(title: String, text: String) {
+private fun Message(title: String, text: String, action: (@Composable () -> Unit)? = null) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(title, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center)
         Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
+        action?.invoke()
     }
 }
 

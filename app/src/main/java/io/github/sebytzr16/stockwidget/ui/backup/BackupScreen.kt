@@ -205,10 +205,16 @@ internal fun BackupScreen(onBack: () -> Unit) {
         val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
         // Store the folder only once the persisted read/write grant is confirmed; otherwise the
         // worker would show a valid-looking target it cannot actually write to.
-        val granted = runCatching { resolver.takePersistableUriPermission(uri, flags) }.isSuccess &&
+        val granted = try {
+            resolver.takePersistableUriPermission(uri, flags)
             resolver.persistedUriPermissions.any {
                 it.uri == uri && it.isWritePermission && it.isReadPermission
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
         if (granted) {
             repository.updateSettings { it.copy(autoBackupFolder = uri.toString()) }
         } else {
@@ -290,6 +296,8 @@ internal fun BackupScreen(onBack: () -> Unit) {
                                     )
                                 }
                                 repository.recordAutoBackup(succeeded = true, fileName = name)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
                             } catch (failure: Exception) {
                                 repository.recordAutoBackup(succeeded = false, fileName = null)
                                 throw failure
@@ -389,7 +397,7 @@ private fun RestorePreview(
             val label = if (option == RestoreMode.REPLACE) R.string.backup_replace else R.string.backup_merge
             val checked = option == mode
             Row(
-                Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(
+                Modifier.fillMaxWidth().heightIn(min = 40.dp).selectable(
                     selected = checked, enabled = enabled, role = Role.RadioButton, onClick = { onMode(option) },
                 ),
                 verticalAlignment = Alignment.CenterVertically,

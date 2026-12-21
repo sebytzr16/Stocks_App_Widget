@@ -33,7 +33,7 @@ class PortfolioReturnsTest {
     @Test
     fun openingAndClosingPositionsWithoutAChangeInPriceProduceZeroReturn() {
         val result = PortfolioReturns.calculate(listOf(
-            day(0, "0"), day(1, "100", "100"), day(2, "0"), day(3, "0"),
+            day(0, "0"), day(1, "100", "100"), day(31, "0"), day(32, "0"),
         ))
         assertEquals(0, result.twr?.signum())
         assertEquals(0.0, result.xirr!!, 1e-10)
@@ -51,7 +51,7 @@ class PortfolioReturnsTest {
     fun aMissingMiddlePriceDoesNotBlankTwrOrXirr() {
         // A since-sold holding or a missing FX rate on one past day must not hide both
         // returns; XIRR only needs the endpoints and flows, and TWR links across the gap.
-        val result = PortfolioReturns.calculate(listOf(day(0, "100"), day(1, null), day(2, "120")))
+        val result = PortfolioReturns.calculate(listOf(day(0, "100"), day(1, null), day(30, "120")))
         assertEquals(0, "0.20".toBigDecimal().compareTo(result.twr))
         assertNotNull(result.xirr)
     }
@@ -82,6 +82,44 @@ class PortfolioReturnsTest {
         assertNull(result.xirr)
         assertEquals(PortfolioReturnIssue.MISSING_CASH_FLOWS, result.twrIssue)
         assertEquals(PortfolioReturnIssue.MISSING_CASH_FLOWS, result.xirrIssue)
+    }
+
+    @Test
+    fun shortInvestmentInsideThreeMonthWindowKeepsTwrButHasInsufficientXirrHistory() {
+        val result = PortfolioReturns.calculate(listOf(
+            day(0, "0"), day(87, "100", "100"), day(90, "137", "100"),
+        ))
+        assertEquals(0.37, result.twr!!.toDouble(), 1e-12)
+        assertNull(result.xirr)
+        assertEquals(PortfolioReturnIssue.NOT_ENOUGH_HISTORY, result.xirrIssue)
+    }
+
+    @Test
+    fun xirrUsesNetFlowDatesAndIncludesThirtyDays() {
+        val flows = listOf(start to 50.toBigDecimal(), start to (-50).toBigDecimal(),
+            start.plusDays(60) to (-100).toBigDecimal())
+        assertNull(PortfolioReturns.xirr(flows + (start.plusDays(89) to 101.toBigDecimal())))
+        assertNotNull(PortfolioReturns.xirr(flows + (start.plusDays(90) to 101.toBigDecimal())))
+    }
+
+    @Test
+    fun oneYearXirrAcceptsTenPercentAndRejectsRatesAboveTenThousandPercent() {
+        fun annual(end: Int) = PortfolioReturns.xirr(listOf(
+            start to (-100).toBigDecimal(), start.plusDays(365) to end.toBigDecimal(),
+        ))
+        assertEquals(0.10, annual(110)!!, 1e-12)
+        assertEquals(100.0, annual(10100)!!, 1e-10)
+        assertNull(annual(10101))
+    }
+
+    @Test
+    fun zeroNewtonSlopeWithoutARealRootReturnsNull() {
+        // At the 10% guess the derivative vanishes, but NPV is strictly negative everywhere.
+        assertNull(PortfolioReturns.xirr(listOf(
+            start to (-101).toBigDecimal(),
+            start.plusDays(365) to 220.toBigDecimal(),
+            start.plusDays(730) to (-121).toBigDecimal(),
+        )))
     }
 
     @Test

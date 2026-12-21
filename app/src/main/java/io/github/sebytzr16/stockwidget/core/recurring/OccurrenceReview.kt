@@ -41,9 +41,15 @@ fun Ledger.recordRecurringRun(
     now: Long,
 ): Ledger? {
     val stored = plans.firstOrNull { it.id == plan.id } ?: return null
-    if (stored.paused != plan.paused || stored.resumeAt != plan.resumeAt ||
-        stored.cancelledAt != plan.cancelledAt
-    ) return null
+    // The exchange metadata resolved for a run is not a user edit, so compare the stored plan
+    // with the fetched one while accepting a refreshed/resolved market; any other difference
+    // (amount, schedule, fees, pause, cancel...) means the plan changed mid-fetch and is stale.
+    val matches = if (plan.market != null) {
+        stored.copy(market = plan.market) == plan
+    } else {
+        stored == plan
+    }
+    if (!matches) return null
     val withMarket = if (stored.market == null && plan.market != null) {
         copy(plans = plans.map { if (it.id == plan.id) it.copy(market = plan.market) else it })
     } else this

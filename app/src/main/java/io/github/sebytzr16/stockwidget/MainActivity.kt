@@ -103,12 +103,14 @@ class MainActivity : AppLockActivity() {
         window.attributes = window.attributes.apply { preferredDisplayModeId = best.modeId }
     }
 
-    private fun routeFor(intent: Intent?): String? = when {
+    internal fun routeFor(intent: Intent?): String? = when {
         intent == null -> null
         intent.action == ACTION_OPEN -> intent.getStringExtra(EXTRA_SYMBOL)?.takeIf { it.isNotBlank() }?.let(Routes::detail)
         intent.action == ACTION_SEARCH -> Routes.SEARCH
         intent.action == ACTION_PORTFOLIO -> Routes.PORTFOLIO
         intent.action == Intent.ACTION_VIEW -> deepLinkSymbol(intent)?.let(Routes::detail)
+        intent.action == Intent.ACTION_SEND && intent.type == "text/plain" ->
+            DeepLinks.tickerFromSharedText(intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString())?.let(Routes::detail)
         else -> null
     }
 

@@ -35,6 +35,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.sebytzr16.stockwidget.R
 import io.github.sebytzr16.stockwidget.core.Currencies
+import io.github.sebytzr16.stockwidget.core.Fmt
 import io.github.sebytzr16.stockwidget.core.displaySymbol
 import io.github.sebytzr16.stockwidget.core.ledger.TransactionSource
 import io.github.sebytzr16.stockwidget.core.ledger.TransactionStatus
@@ -161,10 +162,13 @@ private fun CorrectionEditor(
 ) {
     val row = item.transaction
     val scope = rememberCoroutineScope()
-    var price by rememberSaveable { mutableStateOf(row.unitPrice?.toPlainString().orEmpty()) }
-    var quantity by rememberSaveable { mutableStateOf(row.quantity?.toPlainString().orEmpty()) }
-    var fees by rememberSaveable { mutableStateOf(row.fees.toPlainString().takeIf { feesKnown }.orEmpty()) }
-    var fx by rememberSaveable { mutableStateOf(row.fxRate?.toPlainString().orEmpty()) }
+    val locale = java.util.Locale.getDefault()
+    var price by rememberSaveable { mutableStateOf(row.unitPrice?.let { Fmt.plainDecimal(it, locale) }.orEmpty()) }
+    var quantity by rememberSaveable { mutableStateOf(row.quantity?.let { Fmt.plainDecimal(it, locale) }.orEmpty()) }
+    var fees by rememberSaveable {
+        mutableStateOf(Fmt.plainDecimal(row.fees, locale).takeIf { feesKnown }.orEmpty())
+    }
+    var fx by rememberSaveable { mutableStateOf(row.fxRate?.let { Fmt.plainDecimal(it, locale) }.orEmpty()) }
     var currency by rememberSaveable { mutableStateOf(row.currency) }
     var date by rememberSaveable {
         mutableStateOf(Instant.ofEpochMilli(row.tradeTime).atZone(zone).toLocalDateTime().toString())
@@ -192,18 +196,19 @@ private fun CorrectionEditor(
                 enabled = !busy,
                 onClick = {
                     val actual = runCatching {
-                        val amount = requireNotNull(quantity.recurringDecimal()).also { require(it.signum() > 0) }
+                        val amount = requireNotNull(quantity.recurringDecimal(locale)).also { require(it.signum() > 0) }
                         val rate = fx.takeIf { it.isNotBlank() }?.let {
-                            requireNotNull(it.recurringDecimal()).also { rate -> require(rate.signum() > 0) }
+                            requireNotNull(it.recurringDecimal(locale)).also { rate -> require(rate.signum() > 0) }
                         }
                         row.copy(
                             id = UUID.randomUUID().toString(),
                             tradeTime = LocalDateTime.parse(date.trim().replace(' ', 'T')).atZone(zone).toInstant().toEpochMilli(),
                             quantity = amount,
-                            unitPrice = requireNotNull(price.recurringDecimal()),
+                            unitPrice = requireNotNull(price.recurringDecimal(locale)),
                             currency = Currencies.unit(currency.trim()).major.also { require(it.matches(Regex("[A-Z0-9]{3,10}"))) },
-                            fees = requireNotNull(fees.recurringDecimal()),
+                            fees = requireNotNull(fees.recurringDecimal(locale)),
                             fxRate = rate,
+                            fxCurrency = if (rate != null && row.fxRate?.compareTo(rate) == 0) row.fxCurrency else "",
                             source = TransactionSource.MANUAL,
                             status = TransactionStatus.CONFIRMED,
                             note = null,

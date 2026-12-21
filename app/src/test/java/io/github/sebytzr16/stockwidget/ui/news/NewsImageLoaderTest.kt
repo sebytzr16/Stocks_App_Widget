@@ -106,6 +106,25 @@ class NewsImageLoaderTest {
     }
 
     @Test
+    fun dataSaverBlocksNetworkDownloadsButCachedThumbnailsStillLoad() {
+        assertTrue(newsImageDownloadAllowed(dataSaverEnabled = false))
+        assertFalse(newsImageDownloadAllowed(dataSaverEnabled = true))
+
+        val url = "https://media.zenfs.com/cached.jpg"
+        val dir = temp.newFolder("news-thumbs")
+        val file = newsImageThumbFile(dir, url)
+        file.writeBytes(byteArrayOf(7, 8, 9))
+
+        val loaded = cachedOrDownloaded(
+            cached = { file.takeIf { it.isFile }?.readBytes() },
+            downloadAllowed = newsImageDownloadAllowed(dataSaverEnabled = true),
+            download = { error("network download must not run with Data Saver on") },
+        )
+
+        assertTrue(loaded!!.contentEquals(byteArrayOf(7, 8, 9)))
+    }
+
+    @Test
     fun trimmingEnforcesBothDiskLimitsAndEvictsOldest() {
         val byteDir = temp.newFolder("bytes")
         val oldest = File(byteDir, "old.img")

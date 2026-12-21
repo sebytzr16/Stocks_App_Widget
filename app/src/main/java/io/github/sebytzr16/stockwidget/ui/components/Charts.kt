@@ -1,15 +1,7 @@
 package io.github.sebytzr16.stockwidget.ui.components
 
-import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -20,13 +12,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.sebytzr16.stockwidget.ui.theme.LocalPalette
-import kotlin.math.abs
-import kotlin.math.roundToInt
 
 /** Small line for list rows, spread across the full width with no baseline. */
 @Composable
@@ -46,84 +34,6 @@ fun Sparkline(prices: List<Double>, up: Boolean, modifier: Modifier = Modifier) 
             padY = 3.dp,
             fillAlpha = 0.16f,
         )
-    }
-}
-
-/**
- * The detail chart. Drag sideways to inspect points (reported through [onScrub], null when
- * released); each new point gives a light haptic tick. Vertical drags still scroll the page.
- * With [positions], points sit at their time in the session instead of evenly spaced.
- */
-@Composable
-fun PriceChart(
-    prices: List<Double>,
-    reference: Double?,
-    showReference: Boolean,
-    up: Boolean,
-    onScrub: (Int?) -> Unit,
-    modifier: Modifier = Modifier,
-    positions: List<Float>? = null,
-) {
-    val palette = LocalPalette.current
-    val color = if (up) palette.upLine else palette.downLine
-    val baseColor = palette.text3
-    val cursorColor = MaterialTheme.colorScheme.onSurfaceVariant
-    val background = MaterialTheme.colorScheme.background
-    val view = LocalView.current
-    var selected by remember(prices) { mutableStateOf<Int?>(null) }
-    val scrubbed by rememberUpdatedState(onScrub)
-
-    Canvas(
-        modifier.pointerInput(prices, positions) {
-            if (prices.size < 2) return@pointerInput
-            val pad = 16.dp.toPx()
-            fun indexAt(x: Float): Int {
-                val f = ((x - pad) / (size.width - 2 * pad)).coerceIn(0f, 1f)
-                if (positions == null || positions.size != prices.size) return (f * (prices.size - 1)).roundToInt()
-                return positions.indices.minBy { abs(positions[it] - f) }
-            }
-            fun pick(i: Int) {
-                if (i != selected) {
-                    selected = i
-                    scrubbed(i)
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                }
-            }
-            detectHorizontalDragGestures(
-                onDragStart = { pick(indexAt(it.x)) },
-                onDragEnd = {
-                    selected = null
-                    scrubbed(null)
-                },
-                onDragCancel = {
-                    selected = null
-                    scrubbed(null)
-                },
-            ) { change, _ ->
-                change.consume()
-                pick(indexAt(change.position.x))
-            }
-        }
-    ) {
-        val layout = drawPriceLine(
-            prices = prices,
-            positions = positions,
-            baseline = reference.takeIf { showReference },
-            color = color,
-            baseColor = baseColor,
-            stroke = 2.25.dp,
-            padX = 16.dp,
-            padY = 12.dp,
-            fillAlpha = 0.22f,
-            dot = false,
-        ) ?: return@Canvas
-        val i = selected ?: prices.lastIndex
-        val center = Offset(layout.x(i), layout.y(prices[i]))
-        if (selected != null) {
-            drawLine(cursorColor, Offset(center.x, 4.dp.toPx()), Offset(center.x, size.height - 4.dp.toPx()), strokeWidth = 1.dp.toPx())
-        }
-        drawCircle(background, radius = 7.dp.toPx(), center = center)
-        drawCircle(color, radius = 4.5.dp.toPx(), center = center)
     }
 }
 

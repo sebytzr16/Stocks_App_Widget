@@ -1,18 +1,22 @@
 package io.github.sebytzr16.stockwidget.ui.detail
 
-import android.Manifest
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import android.os.Build
+import android.text.format.DateFormat
 import android.text.format.DateUtils
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -30,7 +34,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.IconButton
@@ -44,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -51,21 +55,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.sebytzr16.stockwidget.R
@@ -78,6 +82,9 @@ import io.github.sebytzr16.stockwidget.core.MarketPhase
 import io.github.sebytzr16.stockwidget.core.PriceAlert
 import io.github.sebytzr16.stockwidget.core.PricePoint
 import io.github.sebytzr16.stockwidget.core.Quote
+import io.github.sebytzr16.stockwidget.core.RangeSeries
+import io.github.sebytzr16.stockwidget.core.RefreshSchedule
+import io.github.sebytzr16.stockwidget.core.SafeLinks
 import io.github.sebytzr16.stockwidget.core.SearchResult
 import io.github.sebytzr16.stockwidget.core.chart.ChartMath
 import io.github.sebytzr16.stockwidget.core.chart.ChartStyle
@@ -86,36 +93,46 @@ import io.github.sebytzr16.stockwidget.core.chart.chartBars
 import io.github.sebytzr16.stockwidget.core.chart.chartPrices
 import io.github.sebytzr16.stockwidget.core.displaySymbol
 import io.github.sebytzr16.stockwidget.core.dividends.DividendMetrics
-import io.github.sebytzr16.stockwidget.ui.detail.cards.DividendGrowthCard
-import io.github.sebytzr16.stockwidget.system.Notifier
-import io.github.sebytzr16.stockwidget.ui.AppViewModel
+import io.github.sebytzr16.stockwidget.core.isLiveQuote
 import io.github.sebytzr16.stockwidget.ui.AlertUi
+import io.github.sebytzr16.stockwidget.ui.AppViewModel
 import io.github.sebytzr16.stockwidget.ui.ChartLoad
 import io.github.sebytzr16.stockwidget.ui.ChartRequest
 import io.github.sebytzr16.stockwidget.ui.DetailUi
 import io.github.sebytzr16.stockwidget.ui.FundamentalsLoad
 import io.github.sebytzr16.stockwidget.ui.NewsLoad
+import io.github.sebytzr16.stockwidget.ui.components.AnimatedNumber
 import io.github.sebytzr16.stockwidget.ui.components.AppIcon
 import io.github.sebytzr16.stockwidget.ui.components.CardTitle
 import io.github.sebytzr16.stockwidget.ui.components.LabeledValue
 import io.github.sebytzr16.stockwidget.ui.components.RowDivider
 import io.github.sebytzr16.stockwidget.ui.components.SectionCard
+import io.github.sebytzr16.stockwidget.ui.components.SkeletonBlock
+import io.github.sebytzr16.stockwidget.ui.components.chart.ChartAlertActions
 import io.github.sebytzr16.stockwidget.ui.components.chart.ChartSettings
 import io.github.sebytzr16.stockwidget.ui.components.chart.ChartSettingsSaver
 import io.github.sebytzr16.stockwidget.ui.components.chart.ComparePickerSheet
 import io.github.sebytzr16.stockwidget.ui.components.chart.FullscreenChart
-import io.github.sebytzr16.stockwidget.ui.components.chart.ChartAlertActions
 import io.github.sebytzr16.stockwidget.ui.components.chart.StockChart
 import io.github.sebytzr16.stockwidget.ui.components.chart.chartCandidate
 import io.github.sebytzr16.stockwidget.ui.components.marketDotColor
+import io.github.sebytzr16.stockwidget.ui.components.priceFlashBackground
+import io.github.sebytzr16.stockwidget.ui.components.rememberNotificationPermissionRequest
+import io.github.sebytzr16.stockwidget.ui.components.rememberPriceFlash
+import io.github.sebytzr16.stockwidget.ui.components.rememberReducedMotion
 import io.github.sebytzr16.stockwidget.ui.components.trendColor
+import io.github.sebytzr16.stockwidget.ui.detail.cards.DividendGrowthCard
 import io.github.sebytzr16.stockwidget.ui.detail.cards.FundamentalsSection
 import io.github.sebytzr16.stockwidget.ui.detail.cards.KeyStatisticsCard
 import io.github.sebytzr16.stockwidget.ui.news.NewsSectionContent
 import io.github.sebytzr16.stockwidget.ui.news.WhyMovingCard
 import io.github.sebytzr16.stockwidget.ui.theme.LocalPalette
 import io.github.sebytzr16.stockwidget.ui.transactions.TransactionEditor
+import kotlinx.coroutines.delay
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Calendar
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -126,6 +143,7 @@ fun DetailScreen(
     showBack: Boolean,
     onBack: () -> Unit,
     onTransactions: (String) -> Unit = {},
+    onAlertHistory: () -> Unit = {},
 ) {
     LaunchedEffect(symbol) { vm.select(symbol) }
     // One stock is on screen at a time; closing it drops it from the Live loop's visible set.
@@ -138,6 +156,7 @@ fun DetailScreen(
     val newsLoad by vm.news.collectAsStateWithLifecycle()
     val fundamentalsLoad by vm.fundamentals.collectAsStateWithLifecycle()
     val compareLoad by vm.compare.collectAsStateWithLifecycle()
+    val detailRefreshing by vm.detailRefreshing.collectAsStateWithLifecycle()
     val chart = chartLoad?.takeIf { it.request == request }?.value ?: ChartLoad.Loading
     val news = newsLoad?.takeIf { it.request == symbol }?.value ?: NewsLoad.Loading
     val fundamentals = fundamentalsLoad?.takeIf { it.request == symbol }?.value ?: FundamentalsLoad.Loading
@@ -165,19 +184,35 @@ fun DetailScreen(
     var deletingAlert by remember { mutableStateOf<AlertUi?>(null) }
     var fullscreen by rememberSaveable(symbol) { mutableStateOf(false) }
     var chartSettings by rememberSaveable(symbol, stateSaver = ChartSettingsSaver) { mutableStateOf(ChartSettings()) }
-    var scrub by remember(symbol, range, chart) { mutableStateOf<PricePoint?>(null) }
+    var scrub by remember(symbol, range) { mutableStateOf<PricePoint?>(null) }
     val d = detail?.takeIf { it.symbol == symbol }
+    val adjustedPrices = user.settings.chartStyle.adjustedPrices && compare.size < 2
+    val chartSeries = (chart as? ChartLoad.Ready)?.series
+    val reconciledScrub = remember(scrub, chartSeries, adjustedPrices) {
+        reconcileScrub(scrub, chartSeries, adjustedPrices)
+    }
+    val currentScrub by rememberUpdatedState(scrub)
+    LaunchedEffect(chartSeries) {
+        val next = reconcileScrub(currentScrub, chartSeries, adjustedPrices)
+        if (currentScrub != next) scrub = next
+    }
+    // Freshness is time-based, so tick it while the screen is open instead of reading the wall
+    // clock in composition; a failed refresh lets the Live badge fall back to the last trade.
+    val now by produceState(0L, symbol) {
+        while (true) {
+            value = System.currentTimeMillis()
+            delay(10_000L)
+        }
+    }
     val editingAlert = editingAlertId?.let { id -> d?.alerts?.firstOrNull { it.id == id }?.alert }
     val background = MaterialTheme.colorScheme.background
     val context = LocalContext.current
-    val notifyPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+    val requestNotifications = rememberNotificationPermissionRequest { granted ->
         if (!granted) vm.message(R.string.msg_notifications_denied)
     }
     fun saveAlert(alert: PriceAlert, creating: Boolean) {
         vm.saveAlert(alert)
-        if (creating && Build.VERSION.SDK_INT >= 33 && !Notifier.canNotify(context)) {
-            notifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
+        if (creating) requestNotifications()
     }
 
     Scaffold(
@@ -220,86 +255,115 @@ fun DetailScreen(
         },
     ) { padding ->
         if (d == null) {
-            Box(Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+            Column(
+                Modifier.padding(padding).fillMaxSize().padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                SkeletonBlock(Modifier.fillMaxWidth(0.45f).height(28.dp))
+                SkeletonBlock(Modifier.fillMaxWidth(0.7f).height(44.dp))
+                SkeletonBlock(Modifier.fillMaxWidth().height(240.dp), RoundedCornerShape(20.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    repeat(6) { SkeletonBlock(Modifier.weight(1f).height(28.dp), RoundedCornerShape(14.dp)) }
+                }
+                SkeletonBlock(Modifier.fillMaxWidth().height(120.dp), RoundedCornerShape(20.dp))
+            }
             return@Scaffold
         }
-        Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
-            Header(d, chart, range, scrub, user.settings.chartStyle.adjustedPrices && compare.size < 2)
-            ChartSection(
-                d = d,
-                chart = chart,
-                range = range,
-                settings = chartSettings,
-                style = user.settings.chartStyle,
-                onStyle = { style -> vm.updateSettings { it.copy(chartStyle = style) } },
-                onSettings = { chartSettings = it },
-                compare = compare,
-                onScrub = { scrub = it },
-                onCompare = { sheet = "compare" },
-                onClearCompare = { vm.clearCompare() },
-                onFullscreen = { fullscreen = true },
-            )
-            RangePicker(range, vm::setRange)
-            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                // One key-statistics card, then the type-specific fundamentals cards.
-                (news as? NewsLoad.Ready)?.let { ready ->
-                    WhyMovingCard(
-                        quote = d.quote,
-                        news = ready.items,
-                        now = System.currentTimeMillis(),
-                        onOpen = { openLink(context, it) },
-                    )
-                }
-                KeyStatisticsCard(d, fundamentals)
-                FundamentalsSection(d, fundamentals)
-                val dividendGrowth = remember(dividendHistory, symbol) {
-                    DividendMetrics.growth(dividendHistory, LocalDate.now())
-                }
-                if (dividendGrowth != null) DividendGrowthCard(dividendGrowth)
-                val yieldOnCost = remember(dividendHistory, d.holding, d.quote) {
-                    val quoteCurrency = d.quote?.currency.orEmpty()
-                    val annual = DividendMetrics.trailingPerShareMajor(dividendHistory, quoteCurrency, LocalDate.now())
-                    // Both figures must be in the major unit: the dividend is converted, so the
-                    // average cost is too (older snapshots may store it in the quote's minor unit).
-                    val cost = d.holding?.let { holding ->
-                        val major = Currencies.unit(quoteCurrency).major
-                        val raw = holding.averageCostExact ?: holding.avgCost.toBigDecimal()
-                        if (holding.costCurrency.isNotBlank() && holding.costCurrency == major) raw
-                        else holding.costInQuoteUnits(quoteCurrency).multiply(java.math.BigDecimal.valueOf(Currencies.unit(quoteCurrency).factor))
+        PullToRefreshBox(
+            isRefreshing = detailRefreshing,
+            onRefresh = { vm.refreshDetail(symbol) },
+            modifier = Modifier.padding(padding).fillMaxSize(),
+        ) {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
+                // Live only while the market trades, Live refresh is on and the quote's own timestamps
+                // are fresh: a delayed feed, halted symbol or failed refresh keeps the last-trade caption.
+                val live = RefreshSchedule.mode(user.settings.refreshMinutes) == RefreshSchedule.Mode.LIVE &&
+                    isLiveQuote(d.quote, now, user.settings.refreshMinutes)
+                Header(d, chart, range, reconciledScrub, adjustedPrices, live)
+                ChartSection(
+                    d = d,
+                    chart = chart,
+                    range = range,
+                    settings = chartSettings,
+                    style = user.settings.chartStyle,
+                    onStyle = { style -> vm.updateSettings { it.copy(chartStyle = style) } },
+                    onSettings = { chartSettings = it },
+                    compare = compare,
+                    onScrub = { scrub = it },
+                    onCompare = { sheet = "compare" },
+                    onClearCompare = { vm.clearCompare() },
+                    onFullscreen = { fullscreen = true },
+                    onRetry = vm::retryChart,
+                )
+                RangePicker(range, vm::setRange)
+                Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    // One key-statistics card, then the type-specific fundamentals cards.
+                    (news as? NewsLoad.Ready)?.let { ready ->
+                        WhyMovingCard(
+                            quote = d.quote,
+                            news = ready.items,
+                            now = System.currentTimeMillis(),
+                            onOpen = { openLink(context, it) },
+                        )
                     }
-                    DividendMetrics.yieldOnCostPercent(annual, cost)?.let { Fmt.percentValue(it.toDouble()) }
+                    PerformanceStrip(vm, d, adjustedPrices)
+                    KeyStatisticsCard(d, fundamentals)
+                    FundamentalsSection(d, fundamentals)
+                    val dividendGrowth = remember(dividendHistory, symbol) {
+                        DividendMetrics.growth(dividendHistory, LocalDate.now())
+                    }
+                    if (dividendGrowth != null) DividendGrowthCard(dividendGrowth)
+                    val yieldOnCost = remember(dividendHistory, d.holding, d.quote) {
+                        val quoteCurrency = d.quote?.currency.orEmpty()
+                        val annual = DividendMetrics.trailingPerShareMajor(dividendHistory, quoteCurrency, LocalDate.now())
+                        // Both figures must be in the major unit: the dividend is converted, so the
+                        // average cost is too (older snapshots may store it in the quote's minor unit).
+                        val cost = d.holding?.let { holding ->
+                            val major = Currencies.unit(quoteCurrency).major
+                            val raw = holding.averageCostExact ?: holding.avgCost.toBigDecimal()
+                            if (holding.costCurrency.isNotBlank() && holding.costCurrency == major) raw
+                            else holding.costInQuoteUnits(quoteCurrency).multiply(java.math.BigDecimal.valueOf(Currencies.unit(quoteCurrency).factor))
+                        }
+                        DividendMetrics.yieldOnCostPercent(annual, cost)?.let { Fmt.percentValue(it.toDouble()) }
+                    }
+                    if (d.canHold && d.quote != null) PositionCard(
+                        d,
+                        onEdit = { sheet = "hold" },
+                        onAddTransaction = { sheet = "tx" },
+                        onHistory = { onTransactions(symbol) },
+                        yieldOnCost = yieldOnCost,
+                    )
+                    else d.positionWarning?.let {
+                        Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    AlertsCard(
+                        d,
+                        alertsOn = user.settings.alertsEnabled,
+                        onAdd = { editingAlertId = null; sheet = "alert" },
+                        onEdit = { editingAlertId = it.id; sheet = "alert" },
+                        onToggle = vm::setAlertEnabled,
+                        onDelete = { deletingAlert = it },
+                        onHistory = onAlertHistory,
+                    )
+                    NotesCard(d.note, onSave = { vm.setNote(symbol, it) })
                 }
-                if (d.canHold && d.quote != null) PositionCard(
-                    d,
-                    onEdit = { sheet = "hold" },
-                    onAddTransaction = { sheet = "tx" },
-                    onHistory = { onTransactions(symbol) },
-                    yieldOnCost = yieldOnCost,
+                NewsSection(news, onRetry = vm::retryNews)
+                Text(
+                    stringResource(R.string.disclaimer_short),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = LocalPalette.current.text3,
+                    modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp),
                 )
-                else d.positionWarning?.let {
-                    Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                AlertsCard(
-                    d,
-                    alertsOn = user.settings.alertsEnabled,
-                    onAdd = { editingAlertId = null; sheet = "alert" },
-                    onEdit = { editingAlertId = it.id; sheet = "alert" },
-                    onToggle = vm::setAlertEnabled,
-                    onDelete = { deletingAlert = it },
-                )
-                NotesCard(d.note, onSave = { vm.setNote(symbol, it) })
             }
-            NewsSection(news)
-            Text(
-                stringResource(R.string.disclaimer_short),
-                style = MaterialTheme.typography.labelSmall,
-                color = LocalPalette.current.text3,
-                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp),
-            )
         }
     }
 
     val q = d?.quote
+    // A cost-basis alert needs a held position with a known positive average cost.
+    val hasCostBasis = d?.holding?.let { holding ->
+        q != null && holding.shares.isFinite() && holding.shares > 0.0 &&
+            holding.costInQuoteUnits(q.currency).toDouble().let { it.isFinite() && it > 0.0 }
+    } == true
     when (sheet) {
         "hold" -> if (d != null && q != null) {
             HoldingSheet(d, q, onSave = { vm.setHolding(symbol, it); sheet = null }, onDismiss = { sheet = null })
@@ -314,7 +378,9 @@ fun DetailScreen(
                     sheet = null
                 },
                 onDelete = editingAlert?.let { alert -> { vm.deleteAlert(alert.id); editingAlertId = null; sheet = null } },
+                onSnooze = editingAlert?.let { alert -> { until: Long -> vm.snoozeAlert(alert.id, until) } },
                 onDismiss = { editingAlertId = null; sheet = null },
+                hasCostBasis = hasCostBasis,
             )
         }
         "share" -> if (q != null) {
@@ -379,6 +445,7 @@ fun DetailScreen(
             style = user.settings.chartStyle,
             onStyle = { style -> vm.updateSettings { it.copy(chartStyle = style) } },
             loadCandles = if (vm.data.supportsCandleHistory) ({ size, period -> vm.data.candles(symbol, size, period) }) else null,
+            onRetry = vm::retryChart,
             alerts = alerts,
             alertActions = ChartAlertActions(
                 onCreate = { price, kind -> saveAlert(PriceAlert(NEW_ALERT_ID, symbol, kind, price), creating = true) },
@@ -397,7 +464,9 @@ fun DetailScreen(
                         initial = alert,
                         onSave = { saveAlert(it, creating = false); chartAlertId = null },
                         onDelete = { vm.deleteAlert(alert.id); chartAlertId = null },
+                        onSnooze = { until: Long -> vm.snoozeAlert(alert.id, until) },
                         onDismiss = { chartAlertId = null },
+                        hasCostBasis = hasCostBasis,
                     )
                 }
             },
@@ -405,8 +474,9 @@ fun DetailScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Header(d: DetailUi, chart: ChartLoad, range: ChartRange, point: PricePoint?, adjustedPrices: Boolean) {
+private fun Header(d: DetailUi, chart: ChartLoad, range: ChartRange, point: PricePoint?, adjustedPrices: Boolean, live: Boolean) {
     val context = LocalContext.current
     val q = d.quote
     val series = (chart as? ChartLoad.Ready)?.series
@@ -442,23 +512,42 @@ private fun Header(d: DetailUi, chart: ChartLoad, range: ChartRange, point: Pric
             )
             else -> stringResource(rangeCaption(range))
         }
-        Text(Fmt.price(price, q.currency, q.priceHint), style = MaterialTheme.typography.displaySmall, modifier = Modifier.padding(top = 6.dp))
+        val stamp = q.marketTime.takeIf { it > 0L } ?: q.fetchedAt.takeIf { it > 0L }
+        // While scrubbing a historical point the header shows that point's price, not a live one.
+        val showLive = live && point == null && stamp != null
+        // Re-baseline on symbol, range, price mode, chart-load and scrub changes, so only a real
+        // live tick flashes.
+        val flashKey = listOf(d.symbol, range, adjustedPrices, chart is ChartLoad.Ready, point != null)
+        val flash = rememberPriceFlash(if (point == null) price else null, flashKey)
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
+            AnimatedNumber(
+                Fmt.price(price, q.currency, q.priceHint),
+                countUp = { fraction -> Fmt.price(price?.times(fraction.toDouble()), q.currency, q.priceHint) },
+                animate = point == null,
+                style = MaterialTheme.typography.displaySmall,
+                modifier = Modifier.priceFlashBackground(flash, 8.dp),
+            )
+            if (showLive && stamp != null) {
+                Spacer(Modifier.width(10.dp))
+                LiveIndicator(stamp)
+            }
+        }
         val arrow = if (delta == null) null else stringResource(if (delta >= 0.0) R.string.trend_up else R.string.trend_down)
-        Text(
-            buildAnnotatedString {
-                if (delta == null || arrow == null) {
-                    withStyle(SpanStyle(color = secondary)) { append(Fmt.UNAVAILABLE) }
-                } else {
-                    withStyle(SpanStyle(color = color, fontWeight = FontWeight.Medium)) {
-                        append(arrow)
-                        append(" ")
-                        append(Fmt.amountAndPercent(Fmt.signedPrice(delta, q.currency, Fmt.priceDecimals(q.price, q.priceHint)), pct))
-                    }
-                }
-                withStyle(SpanStyle(color = secondary)) { append("  $suffix") }
-            },
-            style = MaterialTheme.typography.bodyLarge,
-        )
+        FlowRow {
+            val change = if (delta == null || arrow == null) Fmt.UNAVAILABLE else {
+                val amount = Fmt.signedPrice(delta, q.currency, Fmt.priceDecimals(q.price, q.priceHint))
+                "$arrow " + Fmt.amountAndPercent(amount, pct)
+            }
+            AnimatedNumber(
+                change,
+                style = MaterialTheme.typography.bodyLarge,
+                color = color,
+                fontWeight = FontWeight.Medium,
+                animate = point == null,
+                maxLines = 2,
+            )
+            Text("  $suffix", style = MaterialTheme.typography.bodyLarge, color = secondary)
+        }
         if (point == null && range == ChartRange.D1) {
             d.ext?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = secondary, modifier = Modifier.padding(top = 2.dp)) }
         }
@@ -474,9 +563,9 @@ private fun Header(d: DetailUi, chart: ChartLoad, range: ChartRange, point: Pric
                 modifier = Modifier.padding(top = 4.dp),
             )
         }
-        // The quote's own timestamp, so a delayed price is never mistaken for a live one.
-        val stamp = q.marketTime.takeIf { it > 0L } ?: q.fetchedAt.takeIf { it > 0L }
-        if (stamp != null) {
+        // The quote's own timestamp, so a delayed price is never mistaken for a live one. While
+        // scrubbing, the move line already names the selected point's time.
+        if (!showLive && stamp != null && point == null) {
             Text(
                 stringResource(
                     R.string.detail_data_time,
@@ -491,6 +580,53 @@ private fun Header(d: DetailUi, chart: ChartLoad, range: ChartRange, point: Pric
                 modifier = Modifier.padding(top = 4.dp),
             )
         }
+    }
+}
+
+/** A small pulsing green dot with the last-trade time, shown while the market is open on Live refresh. */
+@Composable
+private fun LiveIndicator(stamp: Long) {
+    val context = LocalContext.current
+    val dot = LocalPalette.current.up
+    val reducedMotion = rememberReducedMotion()
+    val pulse = if (reducedMotion) {
+        null
+    } else {
+        val transition = rememberInfiniteTransition(label = "liveDot")
+        transition.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 800, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "liveDotPulse",
+        )
+    }
+    // Resolve the hour cycle and locale at call time so the 12/24-hour setting and locale changes show.
+    val locale = context.resources.configuration.locales[0]
+    val hour24 = DateFormat.is24HourFormat(context)
+    val time = remember(stamp, locale, hour24) {
+        val pattern = if (hour24) "HH:mm:ss" else "h:mm:ss a"
+        Instant.ofEpochMilli(stamp).atZone(ZoneId.systemDefault())
+            .format(DateTimeFormatter.ofPattern(pattern, locale))
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier.size(7.dp)
+                // The pulse is read in the layer lambda, so the animation never recomposes this row.
+                .graphicsLayer { alpha = pulse?.value ?: 1f }
+                .clip(CircleShape)
+                .background(dot),
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            stringResource(R.string.detail_live, time),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
     }
 }
 
@@ -520,6 +656,7 @@ private fun ChartSection(
     onCompare: () -> Unit,
     onClearCompare: () -> Unit,
     onFullscreen: () -> Unit,
+    onRetry: () -> Unit,
 ) {
     val context = LocalContext.current
     val q = d.quote
@@ -546,8 +683,16 @@ private fun ChartSection(
                 onStyle = onStyle,
                 alerts = alerts,
             )
-            ChartLoad.Loading -> CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.5.dp)
-            ChartLoad.Failed -> Text(stringResource(R.string.chart_failed), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+            ChartLoad.Loading -> SkeletonBlock(Modifier.fillMaxSize().padding(12.dp), RoundedCornerShape(16.dp))
+            ChartLoad.Failed -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    stringResource(R.string.chart_failed),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+                TextButton(onClick = onRetry) { Text(stringResource(R.string.retry)) }
+            }
             ChartLoad.Empty -> Text(stringResource(R.string.chart_empty), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
         }
     }
@@ -579,21 +724,30 @@ private fun ChartSection(
 
 @Composable
 private fun RangePicker(selected: ChartRange, onPick: (ChartRange) -> Unit) {
+    val base = MaterialTheme.typography.labelMedium
+    // Reserve room for the widest labels at large system font scales too.
+    val style = with(LocalDensity.current) {
+        base.copy(
+            fontSize = if (base.fontSize.toDp() > 17.dp) 17.dp.toSp() else base.fontSize,
+            lineHeight = if (base.lineHeight.toDp() > 26.dp) 26.dp.toSp() else base.lineHeight,
+        )
+    }
     Row(
-        Modifier.widthIn(max = 600.dp).fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).selectableGroup(),
+        Modifier.widthIn(max = 600.dp).fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         ChartRange.entries.forEach { r ->
             val on = r == selected
             Box(
-                Modifier.weight(1f).height(36.dp).clip(RoundedCornerShape(18.dp))
+                Modifier.weight(if (r.label.length > 2) 1.4f else 1f).height(36.dp).clip(RoundedCornerShape(18.dp))
                     .background(if (on) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
                     .selectable(selected = on, onClick = { onPick(r) }, role = Role.Tab),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     r.label,
-                    style = MaterialTheme.typography.labelMedium,
+                    style = style,
+                    softWrap = false,
                     fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
                     color = if (on) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -665,10 +819,12 @@ private fun AlertsCard(
     onEdit: (PriceAlert) -> Unit,
     onToggle: (Long, Boolean) -> Unit,
     onDelete: (AlertUi) -> Unit,
+    onHistory: () -> Unit,
 ) {
     val text3 = LocalPalette.current.text3
     SectionCard {
         CardTitle(stringResource(R.string.price_alerts)) {
+            TextButton(onClick = onHistory) { Text(stringResource(R.string.alert_history)) }
             if (d.quote != null) {
                 TextButton(onClick = onAdd) {
                     AppIcon(R.drawable.ic_add, null, Modifier.size(18.dp), tint = LocalContentColor.current)
@@ -686,7 +842,7 @@ private fun AlertsCard(
         d.alerts.forEach { a ->
             RowDivider()
             Row(
-                Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable(enabled = d.quote != null) { onEdit(a.alert) },
+                Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable(enabled = d.quote != null) { onEdit(a.alert) },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
@@ -737,13 +893,13 @@ private fun NotesCard(note: String, onSave: (String) -> Unit) {
 }
 
 @Composable
-private fun NewsSection(news: NewsLoad) {
+private fun NewsSection(news: NewsLoad, onRetry: () -> Unit) {
     val context = LocalContext.current
-    NewsSectionContent(news, onOpen = { openLink(context, it) })
+    NewsSectionContent(news, onOpen = { openLink(context, it) }, onRetry = onRetry)
 }
 
 private fun openLink(context: Context, link: String) {
-    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) }
+    SafeLinks.open(context, link)
 }
 
 private fun rangeCaption(range: ChartRange): Int = when (range) {
@@ -756,6 +912,14 @@ private fun rangeCaption(range: ChartRange): Int = when (range) {
     ChartRange.Y1 -> R.string.range_year
     ChartRange.Y5 -> R.string.range_5_years
     ChartRange.MAX -> R.string.range_max
+}
+
+/** The header's scrubbed point, kept only while it still names a bar in the loaded series. */
+internal fun reconcileScrub(point: PricePoint?, series: RangeSeries?, adjustedPrices: Boolean): PricePoint? {
+    if (point == null || series == null) return null
+    val prices = series.chartPrices(adjustedPrices)
+    return prices.bars.firstOrNull { it.closeTime == point.time }?.closingPoint
+        ?: series.points.firstOrNull { it.time == point.time }
 }
 
 /** Time or date of a chart point, detailed for the header and short for the axis. */

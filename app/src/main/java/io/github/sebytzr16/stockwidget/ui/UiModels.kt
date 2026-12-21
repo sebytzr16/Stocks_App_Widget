@@ -5,8 +5,10 @@ import android.text.format.DateUtils
 import androidx.annotation.StringRes
 import io.github.sebytzr16.stockwidget.R
 import io.github.sebytzr16.stockwidget.core.AlertKind
+import io.github.sebytzr16.stockwidget.core.Countdown
 import io.github.sebytzr16.stockwidget.core.Currencies
 import io.github.sebytzr16.stockwidget.core.DataStatus
+import io.github.sebytzr16.stockwidget.core.ExchangeCalendars
 import io.github.sebytzr16.stockwidget.core.Fmt
 import io.github.sebytzr16.stockwidget.core.Holding
 import io.github.sebytzr16.stockwidget.core.IndexTickerSpeed
@@ -20,7 +22,7 @@ import io.github.sebytzr16.stockwidget.core.Portfolio
 import io.github.sebytzr16.stockwidget.core.PriceAlert
 import io.github.sebytzr16.stockwidget.core.Privacy
 import io.github.sebytzr16.stockwidget.core.Quote
-import io.github.sebytzr16.stockwidget.core.Settings
+import io.github.sebytzr16.stockwidget.core.SessionStatus
 import io.github.sebytzr16.stockwidget.core.SortMode
 import io.github.sebytzr16.stockwidget.core.UserData
 import io.github.sebytzr16.stockwidget.core.WatchColumn
@@ -29,15 +31,20 @@ import io.github.sebytzr16.stockwidget.core.WatchItem
 import io.github.sebytzr16.stockwidget.core.WatchSecondary
 import io.github.sebytzr16.stockwidget.core.activeWatchItems
 import io.github.sebytzr16.stockwidget.core.activeWatchlist
+import io.github.sebytzr16.stockwidget.core.alerts.AlertEngine
+import io.github.sebytzr16.stockwidget.core.countdownTo
 import io.github.sebytzr16.stockwidget.core.displaySymbol
 import io.github.sebytzr16.stockwidget.core.fundamentals.Fundamentals
 import io.github.sebytzr16.stockwidget.core.moversFor
 import io.github.sebytzr16.stockwidget.core.moversKey
 import io.github.sebytzr16.stockwidget.core.orderedWatchItems
-import io.github.sebytzr16.stockwidget.core.alerts.AlertEngine
 import io.github.sebytzr16.stockwidget.core.quoteDataStatus
 import io.github.sebytzr16.stockwidget.core.resolveWidgetSymbols
+import io.github.sebytzr16.stockwidget.core.sessionStatus
 import io.github.sebytzr16.stockwidget.core.widget.WidgetConfig
+import io.github.sebytzr16.stockwidget.ui.components.pricePosition
+import java.time.Instant
+import kotlin.math.roundToInt
 
 data class StockRow(
     val symbol: String,
@@ -47,6 +54,8 @@ data class StockRow(
     val pinned: Boolean,
     val hasPrice: Boolean,
     val price: String,
+    /** Raw price for the tick flash; null while no quote is available. */
+    val priceValue: Double? = null,
     val change: String,
     val up: Boolean,
     /** The secondary metric under the price, chosen in settings; null before a quote arrives. */
@@ -57,6 +66,7 @@ data class StockRow(
     val holding: String?,
     val positionWarning: String?,
     val spark: List<Double>,
+    val dayPosition: Float? = null,
 )
 
 /** A row in edit mode: no prices, so a refresh never disturbs a drag in progress. */
@@ -66,6 +76,8 @@ data class IndexChip(
     val symbol: String,
     val name: String,
     val value: String,
+    /** Raw index level for the tick flash; null while the quote is missing. */
+    val priceValue: Double? = null,
     val change: String,
     val up: Boolean,
     /** False while the quote is missing: the card shows dashes and a neutral background. */
@@ -95,6 +107,8 @@ data class MoversUi(
 data class PortfolioUi(
     val currency: String,
     val total: String,
+    /** Raw total value for the tick flash. */
+    val totalValue: Double? = null,
     /** Today's change as an amount, e.g. "+$151.06"; the percent has its own line. */
     val day: String,
     /** Today's percent on its own, so the card can put it on a line of its own. */
@@ -123,6 +137,8 @@ data class HomeUi(
     val portfolioWarning: String? = null,
     val status: String? = null,
     val statusPhase: MarketPhase? = null,
+    /** Fraction (0..1) through the regular session while it trades, in 1% steps; null when closed. */
+    val statusProgress: Float? = null,
     val updated: String? = null,
     val lastError: String? = null,
     val refreshing: Boolean = false,
@@ -242,6 +258,7 @@ object Ui {
                 symbol = s,
                 name = Indices.short(s) ?: q?.name ?: displaySymbol(s),
                 value = q?.let { Fmt.number(it.price, Fmt.priceDecimals(it.price, it.priceHint)) } ?: Fmt.UNAVAILABLE,
+                priceValue = q?.takeIf { it.hasPrice }?.price,
                 change = Fmt.percent(q?.changePercent),
                 up = q?.isUp ?: true,
                 hasPrice = q != null,
@@ -256,6 +273,7 @@ object Ui {
             PortfolioUi(
                 currency = it.currency,
                 total = Privacy.money(it.value, it.currency, enabled = mask),
+                totalValue = it.value,
                 day = Privacy.masked(mask, Fmt.money(it.dayChange, it.currency, signed = true)),
                 dayPercent = Privacy.percent(it.dayChangePercent, enabled = mask),
                 dayUp = it.dayChange?.let { change -> change >= 0.0 } ?: true,
@@ -271,7 +289,11 @@ object Ui {
             )
         }
         val primary = primaryQuote(u.items, m)
-        val status = primary?.let { MarketHours.status(it, now) }
+        val session = primary?.let { q ->
+            ExchangeCalendars.forQuote(q)?.let { sessionStatus(Instant.ofEpochMilli(now), it, q) }
+        }
+        // Unknown exchanges (no calendar) keep the quote-only status without a progress bar.
+        val status = if (session == null) primary?.let { MarketHours.status(it, now) } else null
         val movers = if (settings.moversEnabled) {
             moversFor(m.movers, settings.moversRegion, settings.moversCategories).map { snap ->
                 MoversUi(
@@ -301,8 +323,11 @@ object Ui {
             indexTickerSpeed = settings.indexTickerSpeed,
             portfolio = portfolio,
             portfolioWarning = portfolioWarning,
-            status = primary?.let { q -> status?.let { statusText(context, q, it.phase, it.until, now, withExchange = true) } },
-            statusPhase = status?.phase,
+            status = if (primary == null) null
+            else if (session != null) sessionText(context, primary, session, now)
+            else status?.let { statusText(context, primary, it.phase, it.until, now, withExchange = true) },
+            statusPhase = session?.phase ?: status?.phase,
+            statusProgress = session?.progress?.let { (it * 100f).roundToInt() / 100f },
             updated = if (m.lastSuccess > 0L) time(context, m.lastSuccess) else null,
             lastError = m.lastError,
             refreshing = refreshing,
@@ -365,16 +390,21 @@ object Ui {
                 // cannot be evaluated, so it is waiting rather than armed.
                 val volumeMissing = a.kind == AlertKind.VOLUME_SPIKE &&
                     q != null && (q.volume == null || q.averageVolume == null)
+                // Cost-basis alerts need a held position whose ledger cost is known.
+                val costMissing = a.kind.isCost && (holding == null || holding.shares <= 0.0 ||
+                    (q != null && holding.costInQuoteUnits(q.currency).toDouble().let { !it.isFinite() || it <= 0.0 }))
                 val waiting = a.enabled && !reminder &&
-                    (q == null || volumeMissing || !AlertEngine.hasFreshTrade(q, now, u.settings.refreshMinutes))
+                    (q == null || volumeMissing || costMissing || !AlertEngine.hasFreshTrade(q, now, u.settings.refreshMinutes))
                 val ladder = a.kind == AlertKind.LADDER
-                val daily = !ladder && a.kind != AlertKind.ABOVE && a.kind != AlertKind.BELOW
+                val daily = !ladder && !a.kind.isTrailing && !a.kind.isCost &&
+                    a.kind != AlertKind.ABOVE && a.kind != AlertKind.BELOW
                 AlertUi(
                     alert = a,
                     id = a.id,
                     title = alertTitle(context, q, a),
                     subtitle = when {
                         !a.enabled -> context.getString(R.string.alert_off)
+                        a.snoozedUntil > now -> context.getString(R.string.alert_snoozed, time(context, a.snoozedUntil))
                         waiting -> context.getString(R.string.alert_waiting)
                         a.fireOnce && firedAt != null -> context.getString(R.string.alert_fired_once, firedAt)
                         !a.armed && firedAt != null -> context.getString(R.string.alert_fired_rearm, firedAt)
@@ -433,6 +463,10 @@ object Ui {
         AlertKind.PORTFOLIO_ABOVE -> context.getString(R.string.alert_portfolio_above, Fmt.money(a.value, q?.currency.orEmpty()))
         AlertKind.PORTFOLIO_BELOW -> context.getString(R.string.alert_portfolio_below, Fmt.money(a.value, q?.currency.orEmpty()))
         AlertKind.PORTFOLIO_MOVE -> context.getString(R.string.alert_portfolio_move, Fmt.number(a.value, 1))
+        AlertKind.TRAILING_STOP -> context.getString(R.string.alert_trailing_stop, Fmt.number(a.value, if (a.value % 1.0 == 0.0) 0 else 1))
+        AlertKind.TRAILING_RISE -> context.getString(R.string.alert_trailing_rise, Fmt.number(a.value, if (a.value % 1.0 == 0.0) 0 else 1))
+        AlertKind.COST_GAIN -> context.getString(R.string.alert_cost_gain, Fmt.number(a.value, if (a.value % 1.0 == 0.0) 0 else 1))
+        AlertKind.COST_LOSS -> context.getString(R.string.alert_cost_loss, Fmt.number(a.value, if (a.value % 1.0 == 0.0) 0 else 1))
     }
 
     /** "10 shares", "0.05 BTC". */
@@ -464,7 +498,9 @@ object Ui {
             source = sourceLabel(context, q),
             pinned = item.pinned,
             hasPrice = has,
+            dayPosition = q?.takeIf { it.hasPrice }?.let { pricePosition(it.price, it.dayLow, it.dayHigh) },
             price = if (has) Fmt.price(q!!.price, q.currency, q.priceHint) else Fmt.UNAVAILABLE,
+            priceValue = if (has) q!!.price else null,
             change = if (has) Fmt.quoteChange(q!!) else Fmt.UNAVAILABLE,
             up = q?.isUp ?: true,
             secondary = if (has) WatchColumns.secondary(column, q, fundamentals)?.let { sec ->
@@ -507,6 +543,28 @@ object Ui {
 
     private fun isPre(q: Quote): Boolean = q.regular != null && q.extTime < q.regular.start
 
+    /** The home header's live line: a short countdown to the next session change. */
+    private fun sessionText(context: Context, q: Quote, status: SessionStatus, now: Long): String {
+        val until = status.until
+        val left = until?.let { countdownTo(Instant.ofEpochMilli(now), it) } ?: Countdown.UnderMinute
+        val where = q.exchange.ifBlank { context.getString(R.string.market) }
+        return when (status.phase) {
+            MarketPhase.ALWAYS -> context.getString(R.string.status_always)
+            MarketPhase.OPEN -> context.getString(R.string.session_closes_in, where, countdown(context, left))
+            MarketPhase.PRE -> context.getString(R.string.session_pre_opens_in, where, countdown(context, left))
+            MarketPhase.POST -> context.getString(R.string.session_post_closes_in, where, countdown(context, left))
+            MarketPhase.CLOSED -> when {
+                until == null -> context.getString(R.string.status_closed, where)
+                until.toEpochMilli() - now < 12 * 3_600_000L ->
+                    context.getString(R.string.session_opens_in, where, countdown(context, left))
+                else -> context.getString(
+                    R.string.status_closed_at, where,
+                    DateUtils.formatDateTime(context, until.toEpochMilli(), DateUtils.FORMAT_SHOW_WEEKDAY or DateUtils.FORMAT_ABBREV_WEEKDAY or DateUtils.FORMAT_SHOW_TIME),
+                )
+            }
+        }
+    }
+
     fun statusText(context: Context, q: Quote, phase: MarketPhase, until: Long?, now: Long, withExchange: Boolean): String {
         val where = if (withExchange) q.exchange.ifBlank { context.getString(R.string.market) } else context.getString(R.string.market)
         return when (phase) {
@@ -528,6 +586,14 @@ object Ui {
         val h = minutes / 60
         val m = minutes % 60
         return if (h > 0) context.getString(R.string.duration_hm, h, m) else context.getString(R.string.duration_m, m)
+    }
+
+    /** A countdown line; under a minute says "<1m" rather than rounding up. */
+    private fun countdown(context: Context, left: Countdown): String = when (left) {
+        Countdown.UnderMinute -> context.getString(R.string.duration_lt_min)
+        is Countdown.Minutes -> context.getString(R.string.duration_m, left.minutes)
+        is Countdown.Hours -> context.getString(R.string.countdown_hm, left.hours, left.minutes)
+        is Countdown.Days -> context.getString(R.string.countdown_dh, left.days, left.hours)
     }
 
     private fun time(context: Context, t: Long): String {

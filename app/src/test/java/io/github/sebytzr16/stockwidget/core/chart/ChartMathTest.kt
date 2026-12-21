@@ -265,6 +265,23 @@ class ChartMathTest {
         assertEquals(listOf(0f, 0.25f), full.positions!!)
     }
 
+    @Test
+    fun selectionRemapsByTimeWhenBucketsRegroup() {
+        val bars = (0 until 6).map { i -> ChartBar(i * 1_000L, null, null, null, 10.0 + i) }
+        val fine = ChartMath.downsampleBarBuckets(bars, 5)
+        val coarse = ChartMath.downsampleBarBuckets(bars, 2)
+        // A bucket start time still present after regrouping follows the same bar.
+        assertEquals(1, ChartMath.selectionIndex(fine, 2_000L))
+        assertEquals(1, ChartMath.selectionIndex(coarse, 3_000L))
+        // A merged bucket keeps the anchor inside its covered span.
+        assertEquals(0, ChartMath.selectionIndex(coarse, 2_000L))
+        // An anchor outside the new range rounds to the nearest bucket, never an invalid index.
+        assertEquals(1, ChartMath.selectionIndex(coarse, 9_000L))
+        assertEquals(0, ChartMath.selectionIndex(coarse, -5L))
+        assertNull(ChartMath.selectionIndex(emptyList(), 2_000L))
+        assertNull(ChartMath.selectionIndex(coarse, null))
+    }
+
     private fun bar(time: Long, open: Double, high: Double, low: Double, close: Double, volume: Long) =
         ChartBar(time, open, high, low, close, volume)
 }

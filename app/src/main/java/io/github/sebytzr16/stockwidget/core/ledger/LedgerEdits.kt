@@ -17,6 +17,7 @@ data class TransactionDraft(
     val fxRate: BigDecimal? = null,
     val note: String? = null,
     val brokerRef: String? = null,
+    val fxCurrency: String = "",
 )
 
 enum class TransactionDraftError {
@@ -29,6 +30,7 @@ enum class TransactionDraftError {
     FX_INVALID,
     CURRENCY_REQUIRED,
     AMOUNT_REQUIRED,
+    VALUE_OUT_OF_RANGE,
 }
 
 /** Validation shared by the editor and the CSV preview, in display order. */
@@ -36,6 +38,9 @@ fun TransactionDraft.errors(): List<TransactionDraftError> = buildList {
     if (symbol.isBlank()) add(TransactionDraftError.SYMBOL_REQUIRED)
     if (fees.signum() < 0) add(TransactionDraftError.FEES_NEGATIVE)
     if (fxRate != null && fxRate.signum() <= 0) add(TransactionDraftError.FX_INVALID)
+    if (listOfNotNull(quantity, unitPrice, fxRate, fees).any { !it.isLedgerAmount() }) {
+        add(TransactionDraftError.VALUE_OUT_OF_RANGE)
+    }
     val monetary = type in setOf(
         TransactionType.BUY,
         TransactionType.SELL,
@@ -99,6 +104,7 @@ fun TransactionDraft.toTransaction(
     occurrenceId = occurrenceId,
     note = note,
     brokerRef = brokerRef,
+    fxCurrency = fxCurrency,
 )
 
 /** The position after saving [draft], or null while the draft is invalid. */

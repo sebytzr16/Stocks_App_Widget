@@ -161,6 +161,27 @@ class TransactionEditorTest {
         assertEquals(LedgerEdit.NotFound, ledger.reverseTransaction("x", now = 1))
     }
 
+    @Test
+    fun amountsBeyondLedgerLimitsAreRejected() {
+        val huge = "1".repeat(130)
+        val tiny = "0." + "0".repeat(130) + "1"
+        for (field in listOf("quantity", "price", "fees", "fx")) {
+            val value = if (field == "fx") huge else tiny
+            val invalid = when (field) {
+                "quantity" -> draft(TransactionType.BUY, quantity = value, price = "10")
+                "price" -> draft(TransactionType.BUY, quantity = "1", price = value)
+                "fees" -> draft(TransactionType.BUY, quantity = "1", price = "10", fees = value)
+                else -> draft(TransactionType.BUY, quantity = "1", price = "10", fx = value)
+            }
+            assertTrue(field, TransactionDraftError.VALUE_OUT_OF_RANGE in invalid.errors())
+        }
+        val exponent = TransactionDraft(
+            symbol = "ABC", type = TransactionType.BUY, tradeTime = 1,
+            quantity = BigDecimal.ONE, unitPrice = "1E+400".toBigDecimal(), currency = "USD",
+        )
+        assertTrue(TransactionDraftError.VALUE_OUT_OF_RANGE in exponent.errors())
+    }
+
     private fun draft(
         type: TransactionType,
         quantity: String? = null,

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -23,10 +24,15 @@ import io.github.sebytzr16.stockwidget.ui.components.RowDivider
 
 /** The detail screen's news list: category filters above stories with images and provenance. */
 @Composable
-fun NewsSectionContent(news: NewsLoad, onOpen: (String) -> Unit, modifier: Modifier = Modifier) {
+fun NewsSectionContent(
+    news: NewsLoad,
+    onOpen: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    onRetry: (() -> Unit)? = null,
+) {
     var selectedNames by rememberSaveable { mutableStateOf("") }
     val selected = selectedNames.toCategories()
-    Column(modifier.padding(top = 20.dp)) {
+    Column(modifier.padding(top = 16.dp)) {
         Text(
             stringResource(R.string.news),
             style = MaterialTheme.typography.titleSmall,
@@ -34,12 +40,19 @@ fun NewsSectionContent(news: NewsLoad, onOpen: (String) -> Unit, modifier: Modif
         )
         when (news) {
             NewsLoad.Loading -> LinearProgressIndicator(Modifier.fillMaxWidth().padding(20.dp))
-            NewsLoad.Failed -> Text(
-                stringResource(R.string.news_failed),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-            )
+            NewsLoad.Failed -> Column {
+                Text(
+                    stringResource(R.string.news_failed),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                )
+                if (onRetry != null) {
+                    TextButton(onClick = onRetry, modifier = Modifier.padding(horizontal = 8.dp)) {
+                        Text(stringResource(R.string.retry))
+                    }
+                }
+            }
             is NewsLoad.Ready -> {
                 if (news.items.isEmpty()) {
                     Text(

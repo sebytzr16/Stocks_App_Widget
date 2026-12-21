@@ -3,6 +3,7 @@ package io.github.sebytzr16.stockwidget.system
 import android.app.Activity
 import android.app.KeyguardManager
 import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.os.Build
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -18,6 +19,8 @@ import io.github.sebytzr16.stockwidget.R
 internal class AppLockAuthenticator(
     private val activity: FragmentActivity,
     private val request: Request,
+    private val promptLauncher: ((BiometricPrompt.PromptInfo) -> Unit)? = null,
+    private val credentialIntent: (() -> Intent?)? = null,
     private val onAuthenticated: (Purpose) -> Unit,
 ) {
     enum class Purpose { ENABLE, UNLOCK }
@@ -33,32 +36,43 @@ internal class AppLockAuthenticator(
     ) { result ->
         finish(succeeded = result.resultCode == Activity.RESULT_OK)
     }
-    private val prompt = BiometricPrompt(
-        activity,
-        ContextCompat.getMainExecutor(activity),
-        object : BiometricPrompt.AuthenticationCallback() {
-            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                finish(succeeded = true)
-            }
+    // Reconnect callbacks immediately on recreation, even before the next authenticate call.
+    private val prompt = if (promptLauncher == null) {
+        BiometricPrompt(
+            activity,
+            ContextCompat.getMainExecutor(activity),
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    handleAuthenticationSucceeded()
+                }
 
-            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                if (request.pending == null) return
-                when {
-                    Build.VERSION.SDK_INT < 30 && errorCode in legacyCredentialErrors -> launchCredential()
-                    errorCode == BiometricPrompt.ERROR_NO_DEVICE_CREDENTIAL -> {
-                        finish(succeeded = false)
-                        show(R.string.app_lock_needs_screen_lock)
-                    }
-                    else -> {
-                        finish(succeeded = false)
-                        if (errorCode != BiometricPrompt.ERROR_CANCELED && errorCode != BiometricPrompt.ERROR_USER_CANCELED) {
-                            Toast.makeText(activity, errString, Toast.LENGTH_LONG).show()
-                        }
-                    }
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    handleAuthenticationError(errorCode, errString)
+                }
+            },
+        )
+    } else null
+
+    internal fun handleAuthenticationSucceeded() {
+        finish(succeeded = true)
+    }
+
+    internal fun handleAuthenticationError(errorCode: Int, errString: CharSequence) {
+        if (request.pending == null) return
+        when {
+            shouldUseLegacyCredential(errorCode, Build.VERSION.SDK_INT) -> launchCredential()
+            errorCode == BiometricPrompt.ERROR_NO_DEVICE_CREDENTIAL -> {
+                finish(succeeded = false)
+                show(R.string.app_lock_needs_screen_lock)
+            }
+            else -> {
+                finish(succeeded = false)
+                if (errorCode != BiometricPrompt.ERROR_CANCELED && errorCode != BiometricPrompt.ERROR_USER_CANCELED) {
+                    Toast.makeText(activity, errString, Toast.LENGTH_LONG).show()
                 }
             }
-        },
-    )
+        }
+    }
 
     fun authenticate(purpose: Purpose) {
         // BiometricPrompt ignores requests made after the FragmentManager saves its state.
@@ -81,12 +95,14 @@ internal class AppLockAuthenticator(
             launchCredential()
             return
         }
-        prompt.authenticate(info.build())
+        val built = info.build()
+        if (promptLauncher != null) promptLauncher(built) else checkNotNull(prompt).authenticate(built)
     }
 
     @Suppress("DEPRECATION")
     private fun launchCredential() {
-        val intent = keyguard?.createConfirmDeviceCredentialIntent(activity.getString(R.string.app_lock), null)
+        val intent = if (credentialIntent != null) credentialIntent()
+            else keyguard?.createConfirmDeviceCredentialIntent(activity.getString(R.string.app_lock), null)
         if (intent == null) {
             finish(succeeded = false)
             show(R.string.app_lock_needs_screen_lock)
@@ -110,7 +126,7 @@ internal class AppLockAuthenticator(
         Toast.makeText(activity, message, Toast.LENGTH_LONG).show()
     }
 
-    private companion object {
+    internal companion object {
         val legacyCredentialErrors = setOf(
             BiometricPrompt.ERROR_NEGATIVE_BUTTON,
             BiometricPrompt.ERROR_LOCKOUT,
@@ -119,5 +135,8 @@ internal class AppLockAuthenticator(
             BiometricPrompt.ERROR_HW_NOT_PRESENT,
             BiometricPrompt.ERROR_NO_BIOMETRICS,
         )
+
+        fun shouldUseLegacyCredential(errorCode: Int, sdkInt: Int): Boolean =
+            sdkInt < 30 && errorCode in legacyCredentialErrors
     }
 }

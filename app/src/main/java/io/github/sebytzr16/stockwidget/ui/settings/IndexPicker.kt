@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -280,9 +279,9 @@ private fun PickerRow(
         color = if (dragging) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceContainer,
         shadowElevation = if (dragging) 8.dp else 0.dp,
     ) {
-        Row(Modifier.heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
-                handle.size(44.dp, 52.dp).semantics {
+                handle.size(44.dp, 40.dp).semantics {
                     contentDescription = dragDescription
                     customActions = listOf(
                         CustomAccessibilityAction(moveUp) { onMoveUp(); true },
@@ -295,7 +294,7 @@ private fun PickerRow(
             }
             Row(
                 Modifier.weight(1f)
-                    .height(52.dp)
+                    .heightIn(min = 40.dp)
                     .pointerInput(symbol) { detectTapGestures(onLongPress = { onRemove() }) },
                 verticalAlignment = Alignment.CenterVertically,
             ) {

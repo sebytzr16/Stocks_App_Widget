@@ -1,6 +1,7 @@
 package io.github.sebytzr16.stockwidget.core.news
 
 import io.github.sebytzr16.stockwidget.core.NewsItem
+import io.github.sebytzr16.stockwidget.core.SafeLinks
 import java.net.URI
 import java.net.URISyntaxException
 import java.util.Locale
@@ -18,10 +19,10 @@ object NewsDedupe {
         "yptr", "ncid", "guccounter", "guce_referrer", "guce_referrer_sig", ".tsrc", "tsrc",
     )
 
-    /** The publisher link with fragments and campaign parameters removed, ready to open. */
+    /** The publisher link with fragments and campaign parameters removed, ready to open; empty when not http/https. */
     fun cleanLink(link: String): String {
         val trimmed = link.trim()
-        if (trimmed.isEmpty()) return trimmed
+        if (!SafeLinks.isWebUrl(trimmed)) return ""
         val hash = trimmed.indexOf('#')
         val noFragment = if (hash >= 0) trimmed.substring(0, hash) else trimmed
         val query = noFragment.indexOf('?')

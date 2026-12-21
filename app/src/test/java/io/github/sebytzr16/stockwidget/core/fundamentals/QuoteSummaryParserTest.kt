@@ -438,4 +438,61 @@ class QuoteSummaryParserTest {
         assertNull(QuoteSummaryParser.parse("""{"quoteSummary":{"result":[]}}""", "AAPL", now))
         assertNull(QuoteSummaryParser.parse("""{"finance":{"result":[]}}""", "AAPL", now))
     }
+
+    @Test
+    fun outOfRangeEpochDatesAreDroppedInsteadOfSaturating() {
+        val json = """{"quoteSummary":{"result":[{
+            "price":{"currency":"USD","quoteType":"EQUITY"},
+            "financialData":{"totalRevenue":{"raw":100.0}},
+            "summaryDetail":{"trailingAnnualDividendRate":{"raw":1.0},"exDividendDate":{"raw":9300000000000000}},
+            "calendarEvents":{"earnings":{"earningsDate":[{"raw":9300000000000000}],"isEarningsDateEstimate":false}},
+            "earnings":{"earningsChart":{"earningsDate":[{"raw":9300000000000000}],"isEarningsDateEstimate":false}},
+            "earningsHistory":{"history":[
+                {"quarter":{"raw":1704067200,"fmt":"2023-12-31"},"epsActual":{"raw":1.0}},
+                {"quarter":{"raw":1711843200,"fmt":"2024-03-31"},"epsActual":{"raw":1.1}},
+                {"quarter":{"raw":1719705600,"fmt":"2024-06-30"},"epsActual":{"raw":1.2}},
+                {"quarter":{"raw":1727654400,"fmt":"2024-09-30"},"epsActual":{"raw":1.3}},
+                {"quarter":{"raw":9300000000000000},"epsActual":{"raw":9.0}}
+            ]}
+        }]}}"""
+        val f = QuoteSummaryParser.parse(json, "X", now)!!
+        val financials = f.financials!!
+        assertEquals(100.0, financials.revenue!!, 0.0)
+        assertNull(financials.nextEarningsDate)
+        val earnings = f.earnings!!
+        assertNull(earnings.nextDate)
+        val dividends = f.dividends!!
+        assertEquals(1.0, dividends.rate!!, 0.0)
+        assertNull(dividends.exDate)
+        assertEquals(listOf("2023-12-31", "2024-03-31", "2024-06-30", "2024-09-30"), earnings.history.map { it.label })
+    }
+
+    @Test
+    fun theLargestValidEpochDateIsStillAccepted() {
+        val json = """{"quoteSummary":{"result":[{
+            "price":{"currency":"USD","quoteType":"EQUITY"},
+            "calendarEvents":{"earnings":{"earningsDate":[{"raw":253402300799}],"isEarningsDateEstimate":false}},
+            "earnings":{"earningsChart":{"earningsDate":[{"raw":253402300799}],"isEarningsDateEstimate":false}}
+        }]}}"""
+        val f = QuoteSummaryParser.parse(json, "X", now)!!
+        assertNotNull(f.financials)
+        assertNotNull(f.earnings)
+        assertEquals(253_402_300_799_000L, f.financials?.nextEarningsDate)
+        assertEquals(253_402_300_799_000L, f.earnings?.nextDate)
+    }
+
+    @Test
+    fun deeplyNestedPayloadIsAJsonException() {
+        val deep = "[".repeat(20_000) + "0" + "]".repeat(20_000)
+        org.junit.Assert.assertThrows(org.json.JSONException::class.java) {
+            QuoteSummaryParser.parse("""{"quoteSummary":{"result":$deep}}""", "AAPL", now)
+        }
+        val valid = QuoteSummaryParser.parse(
+            """{"quoteSummary":{"result":[{"price":{"quoteType":"EQUITY","currency":"USD"}}]}}""",
+            "AAPL",
+            now,
+        )
+        assertNotNull(valid)
+        assertEquals("EQUITY", valid?.type)
+    }
 }

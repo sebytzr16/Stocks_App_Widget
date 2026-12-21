@@ -4,6 +4,7 @@ import io.github.sebytzr16.stockwidget.core.MoverCategory
 import io.github.sebytzr16.stockwidget.core.MoverRegion
 import io.github.sebytzr16.stockwidget.core.MoversSnapshot
 import io.github.sebytzr16.stockwidget.core.YahooClient
+import io.github.sebytzr16.stockwidget.core.testYahooClient
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -24,7 +25,12 @@ class YahooMoversTest {
         category: MoverCategory,
         transport: suspend (String) -> YahooClient.Response,
     ) = YahooMovers(
-        YahooClient(YahooClient.USER_AGENT, clock::get, { waits += it; clock.addAndGet(it) }, { it / 5 }, transport),
+        testYahooClient(
+            now = clock::get,
+            sleep = { waits += it; clock.addAndGet(it) },
+            jitter = { it / 5 },
+            transport = transport,
+        ),
         region,
         category,
         clock::get,
@@ -72,7 +78,11 @@ class YahooMoversTest {
     @Test(timeout = 5_000)
     fun aRateLimitCoolsDownEveryProviderSharingTheClient() = runBlocking {
         val calls = AtomicInteger()
-        val client = YahooClient(YahooClient.USER_AGENT, clock::get, { waits += it; clock.addAndGet(it) }, { it / 5 }) {
+        val client = testYahooClient(
+            now = clock::get,
+            sleep = { waits += it; clock.addAndGet(it) },
+            jitter = { it / 5 },
+        ) {
             calls.incrementAndGet()
             YahooClient.Response(429, retryAfter = "20")
         }

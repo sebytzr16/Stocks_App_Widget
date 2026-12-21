@@ -48,6 +48,7 @@ fun estimateTransaction(
     now: Long,
     fundingFx: BigDecimal? = null,
     homeFx: BigDecimal? = null,
+    homeCurrency: String = "",
 ): Transaction {
     val price = estimatePrice(plan, due, history, now)
     val currency = Currencies.unit(history.currency).major
@@ -71,6 +72,7 @@ fun estimateTransaction(
         currency = currency,
         fees = fees ?: BigDecimal.ZERO,
         fxRate = homeFx?.takeIf { it.signum() > 0 },
+        fxCurrency = homeCurrency.takeIf { (homeFx?.signum() ?: 0) > 0 }.orEmpty(),
         source = TransactionSource.ESTIMATED,
         status = if (estimated) TransactionStatus.ESTIMATED else TransactionStatus.PENDING,
         occurrenceId = due.key.id,

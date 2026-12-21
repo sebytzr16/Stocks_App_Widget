@@ -249,7 +249,8 @@ class PortfolioAnalyticsTest {
         )
         assertEquals(3, history.points.size)
         assertEquals(224.0 / 210.0 - 1.0, history.performance.twr!!.toDouble(), 1e-12)
-        assertNotNull(history.performance.xirr)
+        assertNull(history.performance.xirr)
+        assertEquals(PortfolioReturnIssue.NOT_ENOUGH_HISTORY, history.performance.xirrIssue)
     }
 
     @Test
@@ -326,7 +327,8 @@ class PortfolioAnalyticsTest {
         val dashboard = PortfolioAnalytics.summary(transactions, quotes, emptyMap(), "CAD")
         assertEquals(0, history.points.last().marketValue!!.compareTo(dashboard.marketValue))
         assertEquals(40.0 / 900.0, history.performance.twr!!.toDouble(), 1e-12)
-        assertNotNull(history.performance.xirr)
+        assertNull(history.performance.xirr)
+        assertEquals(PortfolioReturnIssue.NOT_ENOUGH_HISTORY, history.performance.xirrIssue)
     }
 
     @Test
@@ -591,5 +593,67 @@ class PortfolioAnalyticsTest {
         assertEquals(0, BigDecimal("1250").compareTo(history.points.last().contributions))
         assertEquals(0, BigDecimal("0.05").compareTo(history.performance.twr))
         assertEquals(0.05, history.performance.xirr!!, 1e-10)
+    }
+
+    @Test
+    fun storedFxRateIsUsedOnlyForItsRecordedHomeCurrency() {
+        val stored = buy("1", "ABC", "1", "100", "USD").copy(
+            fxRate = BigDecimal("1.4"),
+            fxCurrency = "EUR",
+        )
+        val fx = mapOf("USDCAD" to 1.5)
+        val mismatched = PortfolioAnalytics.summary(listOf(stored), emptyMap(), fx, "CAD")
+        assertEquals(0, BigDecimal("150").compareTo(mismatched.netContributions!!))
+        val matching = PortfolioAnalytics.summary(listOf(stored.copy(fxCurrency = "CAD")), emptyMap(), fx, "CAD")
+        assertEquals(0, BigDecimal("140").compareTo(matching.netContributions!!))
+        // Legacy rows have no recorded target and keep using their stored rate.
+        val legacy = PortfolioAnalytics.summary(listOf(stored.copy(fxCurrency = "")), emptyMap(), fx, "CAD")
+        assertEquals(0, BigDecimal("140").compareTo(legacy.netContributions!!))
+    }
+
+    @Test
+    fun historyCapsAtTheDashboardPointBudgetAndKeepsFirstAndLastDays() {
+        val start = LocalDate.of(2025, 1, 1)
+        val end = start.plusDays(399)
+        val opening = start.toEpochDay() * 86_400_000L
+        val trades = listOf(buy("1", "ABC", "1", "100", "USD", opening))
+        val history = PortfolioAnalytics.history(
+            trades, mapOf("ABC" to listOf(PricePoint(opening, 100.0))), emptyMap(), emptyMap(), "USD",
+            start, end, maxPoints = PortfolioAnalytics.MAX_HISTORY_POINTS,
+            chartCurrency = mapOf("ABC" to "USD"),
+        )
+        assertEquals(PortfolioAnalytics.MAX_HISTORY_POINTS, history.points.size)
+        assertEquals(start, history.points.first().date)
+        assertEquals(end, history.points.last().date)
+        assertEquals(0, BigDecimal("100").compareTo(history.points.last().marketValue!!))
+        assertEquals(400, history.dailyPoints.size)
+    }
+
+    @Test
+    fun comparisonUsesUnsampledDailyPointsSoSkippedDividendsCount() {
+        val start = LocalDate.of(2025, 1, 1)
+        val end = start.plusDays(8)
+        fun time(days: Long) = start.plusDays(days).toEpochDay() * 86_400_000L
+        val trades = listOf(
+            buy("1", "ABC", "10", "100", "USD", time(0)),
+            Transaction(
+                "d1", "ABC", TransactionType.DIVIDEND, time(3),
+                quantity = BigDecimal.ONE, unitPrice = BigDecimal("50"), currency = "USD",
+            ),
+        )
+        val history = PortfolioAnalytics.history(
+            trades, mapOf("ABC" to listOf(PricePoint(time(0), 100.0))), emptyMap(), emptyMap(), "USD",
+            start, end, maxPoints = 4, chartCurrency = mapOf("ABC" to "USD"),
+        )
+        assertEquals(4, history.points.size)
+        assertFalse(history.points.any { it.date == start.plusDays(3) })
+        assertEquals(0, BigDecimal("0.05").compareTo(history.performance.twr))
+        val benchmark = listOf(PricePoint(time(0), 100.0), PricePoint(time(8), 100.0))
+        val comparison = PortfolioComparison.normalize(
+            history.dailyPoints, benchmark, history.points.map { it.date },
+        )!!
+        assertEquals(history.points.size, comparison.portfolio.size)
+        assertEquals(5.0, comparison.portfolio.last()!!, 1e-9)
+        assertEquals(0.0, comparison.portfolio[1]!!, 1e-9)
     }
 }

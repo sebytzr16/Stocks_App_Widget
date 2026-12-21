@@ -229,7 +229,9 @@ fun StockChart(
     // them inside the plot, so only the full-screen options button needs room beside it.
     val axisGutter = navigation != null
     val alertAxis = axisGutter && !comparing && (!chartAlerts.isEmpty || alertActions != null)
-    var selected by remember { mutableStateOf<Int?>(null) }
+    // The selection is anchored to its bucket start time, so a bucket-list change remaps it
+    // instead of leaving a stale or out-of-range index.
+    var selectedAnchor by remember { mutableStateOf<Long?>(null) }
     val scrubbed by rememberUpdatedState(onScrub)
     val description = stringResource(R.string.chart_description, displaySymbol(symbol), range.label)
     val context = LocalContext.current
@@ -271,10 +273,26 @@ fun StockChart(
                 ChartMath.downsampleBarBuckets(visible, (widthPx / 3f).toInt().coerceAtLeast(2))
             }
             val shown = remember(buckets) { buckets.map { it.bar } }
-            LaunchedEffect(buckets, adjust, comparing, navigation?.scrubMode) {
-                if (selected != null) {
-                    selected = null
+            val selected = remember(buckets, selectedAnchor) {
+                ChartMath.selectionIndex(buckets, selectedAnchor)
+            }
+            val selectedPoint = selected?.let { shown.getOrNull(it)?.closingPoint }
+            // A different range, symbol or display mode drops the selection; a live data refresh
+            // remaps it by time and pushes the new point so the header never keeps a stale one.
+            LaunchedEffect(symbol, range, adjust, comparing, navigation?.scrubMode) {
+                if (selectedAnchor != null) {
+                    selectedAnchor = null
                     scrubbed(null)
+                }
+            }
+            LaunchedEffect(selectedAnchor, selectedPoint) {
+                if (selectedAnchor != null) {
+                    if (selectedPoint == null) {
+                        selectedAnchor = null
+                        scrubbed(null)
+                    } else {
+                        scrubbed(selectedPoint)
+                    }
                 }
             }
             val closingIndices = remember(buckets, first) {
@@ -384,8 +402,9 @@ fun StockChart(
                 priceHint = quote?.priceHint ?: -1,
                 selected = selected,
                 onSelect = { index ->
-                    selected = index
-                    scrubbed(index?.let { shown.getOrNull(it)?.closingPoint })
+                    val bucket = index?.let { shown.getOrNull(it) }
+                    selectedAnchor = bucket?.time
+                    scrubbed(bucket?.closingPoint)
                 },
                 afterHoursLabel = afterHoursLabel,
                 labelInsetEnd = if (controls) optionsInset else 0.dp,

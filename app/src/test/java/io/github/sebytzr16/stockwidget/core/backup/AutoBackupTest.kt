@@ -40,6 +40,15 @@ class AutoBackupTest {
     }
 
     @Test
+    fun versionsRankBySequenceAfterLegacyFilesAndIgnoreUnrelatedSuffixes() {
+        val prefix = "stock-widget-backup-20261203"
+        val names = listOf("$prefix.json", "$prefix-notes.json", "$prefix-1.json") +
+            (10 downTo 5).map { "$prefix-${it.toString().padStart(8, '0')}.json" }
+        assertEquals(listOf("$prefix-00000005.json", "$prefix.json"), AutoBackup.expired(names))
+        assertEquals("$prefix-00000011.json", AutoBackup.nextName(LocalDate.of(2026, 12, 3), names))
+    }
+
+    @Test
     fun fiveOrFewerDeletesNothing() {
         val names = (1..5).map { AutoBackup.fileName(LocalDate.of(2026, 11, it)) }
         assertEquals(emptyList<String>(), AutoBackup.expired(names))

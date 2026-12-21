@@ -99,6 +99,7 @@ internal fun remapBackupWidgets(user: UserData, oldIds: IntArray, newIds: IntArr
 }
 
 internal fun mergeBackupUsers(local: UserData, incoming: UserData): UserData {
+    val alertHistory = io.github.sebytzr16.stockwidget.core.alerts.mergeAlertHistory(local.alertHistory, incoming.alertHistory)
     val incomingLists = incoming.watchlists.associateBy { it.id }
     val localLists = local.watchlists.map { it.id }.toSet()
     val localWidgetIds = local.widgetConfigs.keys + local.widgetConfigsRaw.keys
@@ -136,6 +137,7 @@ internal fun mergeBackupUsers(local: UserData, incoming: UserData): UserData {
         holdings = incoming.holdings + local.holdings,
         alerts = local.alerts + importedAlerts,
         unknownAlerts = local.unknownAlerts + incoming.unknownAlerts.filterNot { it in local.unknownAlerts },
+        alertHistory = alertHistory,
         notes = incoming.notes + local.notes,
         dripSymbols = dripSymbols,
         widgetConfigsRaw = local.widgetConfigsRaw + importedRaw,

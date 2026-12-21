@@ -1,5 +1,6 @@
 package io.github.sebytzr16.stockwidget.ui.home
 
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -121,7 +122,7 @@ fun WatchlistSelector(
             }
         }
         // The new-list button sits with the other list actions, just left of sort.
-        IconButton(onClick = { creating = true }, modifier = Modifier.size(40.dp)) {
+        IconButton(onClick = { creating = true }, modifier = Modifier.minimumInteractiveComponentSize().size(40.dp)) {
             AppIcon(R.drawable.ic_add, stringResource(R.string.watchlist_new), Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
         }
         trailing()

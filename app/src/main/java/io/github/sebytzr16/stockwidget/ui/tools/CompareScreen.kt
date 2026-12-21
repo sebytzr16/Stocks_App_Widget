@@ -71,7 +71,15 @@ fun CompareScreen(vm: AppViewModel, onBack: () -> Unit) {
         }
         selectedCsv = next.joinToString(",")
         if (upper in next && market.quotes[upper] == null) {
-            scope.launch { vm.data.refresh(force = false, only = setOf(upper)) }
+            scope.launch {
+                try {
+                    vm.data.refresh(force = false, only = setOf(upper))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // The cached snapshot stays visible; a transient failure must not crash the screen.
+                }
+            }
         }
     }
 
@@ -150,7 +158,7 @@ fun CompareScreen(vm: AppViewModel, onBack: () -> Unit) {
                             toggle(result.symbol)
                             query = ""
                             results = emptyList()
-                        }.padding(vertical = 10.dp),
+                        }.padding(vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(Modifier.weight(1f)) {

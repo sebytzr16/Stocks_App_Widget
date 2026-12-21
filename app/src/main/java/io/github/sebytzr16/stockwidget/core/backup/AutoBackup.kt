@@ -3,21 +3,26 @@ package io.github.sebytzr16.stockwidget.core.backup
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
-/**
- * File naming and retention for scheduled auto-backups. Only files the app itself named
- * `stock-widget-backup-YYYYMMDD.json` are ever considered, so pruning never touches anything
- * else the user keeps in the chosen folder.
- */
+/** Daily sequence numbers sort after the original date-only name for the same day. */
 internal object AutoBackup {
 
     /** How many auto-backup files are kept; older ones of the same name pattern are deleted. */
     const val KEEP = 5
 
-    private val NAME = Regex("""^stock-widget-backup-(\d{8})\.json$""")
+    private val NAME = Regex("""^stock-widget-backup-(\d{8})(?:-(\d{8}))?\.json$""")
     private val DAY = DateTimeFormatter.BASIC_ISO_DATE
 
     /** The file name for a backup taken on [date], e.g. `stock-widget-backup-20261203.json`. */
     fun fileName(date: LocalDate): String = "stock-widget-backup-${date.format(DAY)}.json"
+
+    fun nextName(date: LocalDate, names: Collection<String>): String {
+        val prefix = fileName(date).removeSuffix(".json") + "-"
+        val last = names.filter { it.startsWith(prefix) }
+            .mapNotNull { NAME.matchEntire(it)?.groupValues?.get(2)?.toIntOrNull() }
+            .maxOrNull() ?: 0
+        check(last < 99_999_999) { "Daily backup sequence exhausted" }
+        return prefix + (last + 1).toString().padStart(8, '0') + ".json"
+    }
 
     /** The day encoded in an auto-backup file name, or null when the name is not ours. */
     fun dayOf(name: String): LocalDate? {
@@ -34,19 +39,11 @@ internal object AutoBackup {
      * Names that are not auto-backup files are ignored entirely.
      */
     fun expired(names: Collection<String>): List<String> =
-        names.mapNotNull { name -> dayOf(name)?.let { it to name } }
-            .sortedByDescending { it.first }
-            .drop(KEEP)
-            .map { it.second }
+        expiredDocuments(names.map { it to it }).map { it.second }
 
-    /**
-     * The (document id, name) rows to delete so at most [KEEP] auto-backups remain. Ranking is
-     * per document rather than per name, so a provider that allows duplicate display names cannot
-     * let an expired duplicate take a retained backup with it. Non-matching rows are ignored.
-     */
-    fun expiredDocuments(rows: List<Pair<String, String>>): List<Pair<String, String>> =
-        rows.mapNotNull { (id, name) -> dayOf(name)?.let { it to (id to name) } }
-            .sortedByDescending { it.first }
-            .drop(KEEP)
-            .map { it.second }
+    /** Rank individual documents, including providers with duplicate display names. */
+    fun expiredDocuments(rows: List<Pair<String, String>>, keep: Int = KEEP): List<Pair<String, String>> =
+        rows.filter { dayOf(it.second) != null }
+            .sortedByDescending { it.second.removeSuffix(".json") }
+            .drop(keep)
 }

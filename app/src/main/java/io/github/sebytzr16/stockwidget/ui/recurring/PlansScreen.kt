@@ -91,7 +91,7 @@ fun PlansScreen(repo: Repository, onBack: () -> Unit, onOpenInbox: () -> Unit) {
             }
             items(plans, key = { it.id }) { plan ->
                 Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp)) {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                         val status = when {
                             plan.cancelledAt != null -> R.string.recurring_cancelled
                             plan.paused -> R.string.recurring_paused

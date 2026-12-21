@@ -25,6 +25,12 @@ object RefreshSchedule {
     /** Extra minutes a chain run may take (or be retried) before its quotes count as stale. */
     const val CHAIN_GRACE_MINUTES = 3
 
+    /**
+     * How long a background run may spend refreshing. WorkManager stops and cancels a worker
+     * that runs for ten minutes, so the run ends below that and schedules its successor.
+     */
+    const val RUN_BUDGET_MS = 8 * 60_000L
+
     val CHOICES = listOf(LIVE, FIVE_MINUTES, FIFTEEN_MINUTES, THIRTY_MINUTES, SIXTY_MINUTES)
 
     /** How a stored interval is scheduled in the background. */
@@ -56,6 +62,21 @@ object RefreshSchedule {
             chain && usesChain(minutes) -> Completion.CONTINUE_CHAIN
             else -> Completion.DONE
         }
+
+    /**
+     * Whether a chain run must enqueue its successor itself. Every chain run hands over,
+     * including a cancelled or timed-out one; only a run that returns [Completion.RETRY]
+     * leaves the next start to WorkManager, which reruns this same request.
+     */
+    internal fun schedulesSuccessor(chain: Boolean): Boolean = chain
+
+    /**
+     * Whether this chain run must enqueue its successor now. A successor for this run may
+     * already exist when a process stops between enqueueing and reporting success, so that
+     * second attempt must not schedule a duplicate.
+     */
+    internal fun successorNeeded(existingSuccessor: Boolean, chain: Boolean): Boolean =
+        !existingSuccessor && schedulesSuccessor(chain)
 
     /** The WorkManager period for a periodic setting; five minutes is below its minimum. */
     fun periodicMinutes(minutes: Int): Int = minutes.coerceAtLeast(MIN_PERIODIC_MINUTES)

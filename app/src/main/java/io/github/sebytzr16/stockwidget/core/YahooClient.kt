@@ -11,7 +11,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URLEncoder
@@ -27,6 +29,10 @@ class YahooClient internal constructor(
     private val sleep: suspend (Long) -> Unit,
     private val jitter: (Long) -> Long,
     private val transport: (suspend (String) -> Response)?,
+    private val connectTimeoutMs: Int = CONNECT_TIMEOUT_MS,
+    private val readTimeoutMs: Int = READ_TIMEOUT_MS,
+    private val bodyDeadlineMs: Long = BODY_DEADLINE_MS,
+    private val maxBodyBytes: Int = MAX_BODY_BYTES,
 ) {
     constructor(userAgent: String = USER_AGENT) : this(
         userAgent, System::currentTimeMillis, { delay(it) }, { Random.nextLong(it / 2 + 1) }, null,
@@ -72,18 +78,42 @@ class YahooClient internal constructor(
         return sharedCall(chartsInFlight, path) { YahooParser.parseChart(perform(path).body) }
     }
 
+    /**
+     * Batched live quotes from Yahoo's spark endpoint. Symbols are URL-encoded individually and
+     * split into requests of at most [SPARK_MAX_SYMBOLS], sharing the normal host/cooldown path.
+     */
+    suspend fun spark(symbols: List<String>): Map<String, YahooParser.SparkQuote> {
+        val wanted = symbols.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (wanted.isEmpty()) return emptyMap()
+        val out = LinkedHashMap<String, YahooParser.SparkQuote>()
+        for (chunk in wanted.chunked(SPARK_MAX_SYMBOLS)) {
+            val list = chunk.joinToString(",") { enc(it) }
+            val body = get("v8/finance/spark?symbols=$list&range=1d&interval=5m")
+            out += withContext(Dispatchers.Default) { YahooParser.parseSpark(body) }
+        }
+        return out
+    }
+
     internal suspend fun dailyHistory(symbol: String, from: Long, until: Long): YahooParser.Chart {
         val body = get("v8/finance/chart/${enc(symbol)}?period1=${from / 1000}&period2=${until / 1000}&interval=1d&includePrePost=false")
         return withContext(Dispatchers.Default) { YahooParser.parseChart(body) }
     }
 
-    internal suspend fun portfolioDailyHistory(symbol: String): Pair<Long, YahooParser.Chart> {
-        // Every symbol uses the same full window. Ledger dates only filter the response locally.
-        val path = "v8/finance/chart/${enc(symbol)}?range=max&interval=1d&includePrePost=false&events=split"
+    /**
+     * Daily bars for the portfolio ledger, starting at [from] (epoch millis). A non-zero [from]
+     * bounds the download to the ledger's earliest transaction instead of the symbol's full
+     * history; zero keeps Yahoo's full range. The retained bars are capped as a response guard.
+     */
+    internal suspend fun portfolioDailyHistory(symbol: String, from: Long = 0L): Pair<Long, YahooParser.Chart> {
+        val requestedAt = now()
+        val window = if (from > 0L) "period1=${from / 1000}&period2=${requestedAt / 1000}" else "range=max"
+        val path = "v8/finance/chart/${enc(symbol)}?$window&interval=1d&includePrePost=false&events=split"
         return sharedCall(portfolioChartsInFlight, path) {
             portfolioHistoryRequests.withPermit {
+                // Timestamp when the request actually starts, after any wait on the permit or cooldown.
                 val sampledAt = now()
-                sampledAt to YahooParser.parseChart(perform(path).body)
+                val chart = YahooParser.parseChart(perform(path).body)
+                sampledAt to chart.copy(bars = chart.bars.takeLast(MAX_HISTORY_POINTS))
             }
         }
     }
@@ -176,7 +206,9 @@ class YahooClient internal constructor(
                     retryingLimit = true
                     val base = 500L shl attempt
                     val time = now()
+                    // A hostile or broken Retry-After must not freeze every later fetch until restart.
                     val wait = maxOf(base + jitter(base), parseRetryAfter(response.retryAfter, time) ?: 0L)
+                        .coerceAtMost(MAX_COOLDOWN_MS)
                     synchronized(lock) {
                         cooldownUntil = maxOf(cooldownUntil, time + wait.coerceAtMost(Long.MAX_VALUE - time))
                     }
@@ -225,30 +257,64 @@ class YahooClient internal constructor(
         return transport?.invoke(url) ?: cookieTransport?.invoke(url, cookie) ?: withContext(Dispatchers.IO) { fetch(url, cookie, credentialed) }
     }
 
-    private fun fetch(url: String, cookie: String?, credentialed: Boolean): Response {
+    internal fun fetch(url: String, cookie: String?, credentialed: Boolean): Response {
         val conn = URI(url).toURL().openConnection() as HttpURLConnection
         if (credentialed) {
             conn.instanceFollowRedirects = false
             conn.useCaches = false
         }
-        conn.connectTimeout = 10_000
-        conn.readTimeout = 15_000
+        conn.connectTimeout = connectTimeoutMs
+        conn.readTimeout = minOf(readTimeoutMs.toLong(), bodyDeadlineMs.coerceAtLeast(1L))
+            .coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
         conn.setRequestProperty("User-Agent", userAgent)
         conn.setRequestProperty("Accept", ACCEPT)
-        if (cookie != null) conn.setRequestProperty("Cookie", cookie)
+        if (credentialed && cookie != null) conn.setRequestProperty("Cookie", cookie)
+        var stream: InputStream? = null
+        var reusable = false
         try {
             val code = conn.responseCode
-            val body = if (code in 200..299) conn.inputStream.use {
-                it.readBytes().toString(Charsets.UTF_8)
+            val body = if (code in 200..299) {
+                val input = conn.inputStream
+                stream = input
+                readBody(input)
             } else ""
             // The cookie endpoint answers with Set-Cookie on a 404; keep the raw values.
             val cookies = conn.headerFields.entries
                 .filter { it.key?.equals("Set-Cookie", ignoreCase = true) == true }
                 .flatMap { it.value.orEmpty() }
+            reusable = code in 200..299
             return Response(code, body, conn.getHeaderField("Retry-After"), cookies, conn.getHeaderField("Location"))
         } finally {
-            conn.disconnect()
+            try {
+                stream?.close()
+            } catch (_: IOException) {
+                // A failed stream close is followed by disconnect() for an unfinished response.
+            }
+            // A fully read 2xx stream is already back in the keep-alive pool; only a failed,
+            // partial or non-2xx response is torn down here.
+            if (!reusable) conn.disconnect()
         }
+    }
+
+    /**
+     * Reads a body in bounded chunks: an oversized response is refused instead of buffered
+     * whole, and a response that stops producing bytes for [bodyDeadlineMs] is aborted. A slow
+     * but progressing transfer may run longer than [bodyDeadlineMs] while chunks keep arriving;
+     * the socket read timeout also bounds each individual read.
+     */
+    private fun readBody(input: InputStream): String {
+        var deadline = System.nanoTime() + bodyDeadlineMs * 1_000_000L
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(READ_CHUNK_BYTES)
+        while (true) {
+            if (System.nanoTime() - deadline > 0L) throw IOException("Yahoo response body timed out")
+            val read = input.read(buffer)
+            if (read < 0) break
+            if (out.size() > maxBodyBytes - read) throw IOException("Yahoo response body is too large")
+            out.write(buffer, 0, read)
+            if (read > 0) deadline = System.nanoTime() + bodyDeadlineMs * 1_000_000L
+        }
+        return String(out.toByteArray(), Charsets.UTF_8)
     }
 
     companion object {
@@ -267,6 +333,17 @@ class YahooClient internal constructor(
         private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
         // Long cooldowns outlive the call so a refresh or WorkManager job can finish promptly.
         private const val MAX_INLINE_WAIT_MS = 5_000L
+        // A hostile or absurd Retry-After must not stop every fetch for longer than this;
+        // legitimate backoff of up to an hour is honored so a long 429 is not re-triggered.
+        private const val MAX_COOLDOWN_MS = 60 * 60_000L
+        private const val CONNECT_TIMEOUT_MS = 10_000
+        private const val READ_TIMEOUT_MS = 15_000
+        private const val BODY_DEADLINE_MS = 20_000L
+        private const val MAX_BODY_BYTES = 8 * 1024 * 1024
+        private const val READ_CHUNK_BYTES = 16 * 1024
+        // ~80 years of daily bars; only a response guard, a bounded window stays far below it.
+        internal const val MAX_HISTORY_POINTS = 20_000
+        internal const val SPARK_MAX_SYMBOLS = 20
         // The crumb endpoint answers plain text and refuses an Accept header that excludes it
         // (406), so JSON is preferred rather than the only acceptable type.
         private const val ACCEPT = "application/json, */*"
@@ -276,14 +353,18 @@ class YahooClient internal constructor(
 
         internal fun parseRetryAfter(header: String?, now: Long): Long? {
             val value = header?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-            value.toLongOrNull()?.let { seconds ->
-                return seconds.takeIf { it >= 0L }?.coerceAtMost(Long.MAX_VALUE / 1000L)?.times(1000L)
+            if (value.all { it in '0'..'9' }) {
+                // A numeric value too large for Long is still a valid backoff request: clamp it.
+                val seconds = value.toLongOrNull() ?: return MAX_COOLDOWN_MS
+                return seconds.coerceAtMost(MAX_COOLDOWN_MS / 1000L) * 1000L
             }
             return try {
                 val until = ZonedDateTime.parse(value, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli()
-                (until - now).coerceAtLeast(0L)
+                (until - now).coerceIn(0L, MAX_COOLDOWN_MS)
             } catch (_: DateTimeException) {
                 null
+            } catch (_: ArithmeticException) {
+                MAX_COOLDOWN_MS
             }
         }
 

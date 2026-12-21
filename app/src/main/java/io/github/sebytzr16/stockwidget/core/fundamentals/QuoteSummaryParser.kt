@@ -1,5 +1,6 @@
 package io.github.sebytzr16.stockwidget.core.fundamentals
 
+import io.github.sebytzr16.stockwidget.core.JsonDepth
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -19,8 +20,11 @@ object QuoteSummaryParser {
     /** Epoch millis come from Yahoo's second-precision date fields. */
     private const val MILLIS_PER_SECOND = 1000.0
 
+    /** 9999-12-31T23:59:59Z; a later value cannot become a usable epoch-millis date. */
+    private const val MAX_EPOCH_SECONDS = 253_402_300_799.0
+
     fun parse(json: String, symbol: String, now: Long): Fundamentals? {
-        val summary = JSONObject(json).optJSONObject("quoteSummary") ?: return null
+        val summary = JsonDepth.guard(json) { JSONObject(json) }.optJSONObject("quoteSummary") ?: return null
         // A refused or unknown symbol comes back as an error block and no results.
         if (summary.optJSONObject("error") != null) return null
         val data = summary.optJSONArray("result")?.optJSONObject(0) ?: return null
@@ -519,7 +523,7 @@ object QuoteSummaryParser {
             is Number -> value.toDouble().takeIf { it.isFinite() }
             else -> null
         } ?: return null
-        if (seconds <= 0.0) return null
+        if (seconds <= 0.0 || seconds > MAX_EPOCH_SECONDS) return null
         return (seconds * MILLIS_PER_SECOND).toLong()
     }
 

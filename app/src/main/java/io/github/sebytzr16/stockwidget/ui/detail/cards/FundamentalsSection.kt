@@ -3,12 +3,15 @@ package io.github.sebytzr16.stockwidget.ui.detail.cards
 import android.content.Context
 import android.text.format.DateUtils
 import androidx.annotation.StringRes
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -36,20 +39,22 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.sebytzr16.stockwidget.R
+import io.github.sebytzr16.stockwidget.core.Fmt
+import io.github.sebytzr16.stockwidget.core.exchangeZone
 import io.github.sebytzr16.stockwidget.core.fundamentals.FundamentalsCard
 import io.github.sebytzr16.stockwidget.core.fundamentals.FundamentalsRules
-import io.github.sebytzr16.stockwidget.core.exchangeZone
 import io.github.sebytzr16.stockwidget.core.fundamentals.statementCurrency
 import io.github.sebytzr16.stockwidget.ui.DetailUi
 import io.github.sebytzr16.stockwidget.ui.FundamentalsLoad
 import io.github.sebytzr16.stockwidget.ui.Ui
 import io.github.sebytzr16.stockwidget.ui.components.AppIcon
-import io.github.sebytzr16.stockwidget.ui.components.GroupLabel
+import io.github.sebytzr16.stockwidget.ui.components.InsightBar
 import io.github.sebytzr16.stockwidget.ui.components.RowDivider
+import io.github.sebytzr16.stockwidget.ui.components.pricePosition
 import io.github.sebytzr16.stockwidget.ui.components.trendColor
 import io.github.sebytzr16.stockwidget.ui.theme.LocalPalette
-import java.time.ZoneId
 import kotlinx.coroutines.delay
+import java.time.ZoneId
 
 /** One label/value pair; [explanation] makes the label tappable for a short glossary dialog. */
 internal data class Metric(
@@ -194,18 +199,63 @@ fun KeyStatisticsCard(detail: DetailUi, load: FundamentalsLoad) {
     val stats = ready?.stats
     val groups = remember(detail.stats, stats) { Ui.keyStats(detail.stats, stats) }
     val metrics = if (ready != null && stats != null) statsMetrics(context, stats, ready.currency) else emptyList()
-    if (groups.isEmpty() && metrics.isEmpty()) return
-    val today = groups.firstOrNull()
-    val others = groups.drop(1)
+    val valuation = buildList {
+        ready?.financials?.peTrailing?.let { add(context.term(Term.PE_TTM, Fmt.number(it, 2))) }
+        ready?.financials?.peForward?.let { add(context.term(Term.PE_FORWARD, Fmt.number(it, 2))) }
+    }
+    if (groups.isEmpty() && metrics.isEmpty() && valuation.isEmpty()) return
+    val sections = groups.map { group ->
+        group.title to group.rows.map { Metric(it.label, it.value, signal = it.up) }
+    }.toMutableList()
+    val (range, market) = metrics.partition { it.explanation == Term.RANGE_52W.explanation }
+    if (market.isNotEmpty()) {
+        sections.add(minOf(1, sections.size), stringResource(R.string.market) to market)
+    }
+    if (range.isNotEmpty()) {
+        val year = stringResource(R.string.stats_year)
+        val index = sections.indexOfFirst { it.first == year }
+        if (index >= 0) sections[index] = year to (range + sections[index].second)
+        else sections.add(minOf(if (market.isEmpty()) 1 else 2, sections.size), year to range)
+    }
+    if (valuation.isNotEmpty()) sections.add(stringResource(R.string.fund_valuation) to valuation)
+    val quote = detail.quote
+    val volume = quote?.volume ?: stats?.volume
+    val average = stats?.averageVolume3m ?: quote?.averageVolume
     ExpandableCard(stringResource(R.string.fund_stats), initiallyExpanded = true) {
-        today?.let { group ->
-            GroupLabel(group.title)
-            MetricList(group.rows.map { Metric(it.label, it.value, signal = it.up) })
-        }
-        if (metrics.isNotEmpty()) MetricList(metrics)
-        others.forEach { group ->
-            GroupLabel(group.title)
-            MetricList(group.rows.map { Metric(it.label, it.value, signal = it.up) })
+        sections.forEachIndexed { index, (title, rows) ->
+            Text(
+                title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(top = if (index == 0) 0.dp else 12.dp, bottom = 2.dp),
+            )
+            MetricList(rows)
+            if (quote?.hasPrice == true) {
+                val fraction = when (title) {
+                    stringResource(R.string.stats_today) -> pricePosition(quote.price, quote.dayLow, quote.dayHigh)
+                    stringResource(R.string.stats_year) -> pricePosition(
+                        quote.price, stats?.week52Low ?: quote.yearLow, stats?.week52High ?: quote.yearHigh,
+                    )
+                    else -> null
+                }
+                if (fraction != null) {
+                    InsightBar(
+                        fraction, trendColor(quote.isUp), title + " " + Fmt.percent(fraction * 100.0, signed = false),
+                        Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+            val volumeSection = if (stats?.volume != null) R.string.market else R.string.stats_trading
+            if (title == stringResource(volumeSection) && volume != null && volume >= 0 && average != null && average > 0) {
+                val ratio = volume.toDouble() / average
+                val scale = maxOf(1.25, ratio)
+                val caption = stringResource(R.string.volume_vs_average, Fmt.number(ratio, 2))
+                Text(caption, style = MaterialTheme.typography.labelMedium)
+                InsightBar(
+                    (ratio / scale).toFloat(), MaterialTheme.colorScheme.primary, caption,
+                    Modifier.fillMaxWidth(), baseline = (1 / scale).toFloat(),
+                )
+            }
         }
     }
 }
@@ -239,14 +289,14 @@ internal fun ExpandableCard(
         Column(Modifier.padding(horizontal = 16.dp)) {
             Row(
                 Modifier.fillMaxWidth()
-                    .heightIn(min = 52.dp)
+                    .heightIn(min = 40.dp)
                     .clickable(
                         role = Role.Button,
                         onClickLabel = stringResource(if (expanded) R.string.fund_collapse else R.string.fund_expand),
                     ) { expanded = !expanded },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
+                Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
                     Text(title, style = MaterialTheme.typography.titleSmall)
                     subtitle?.let {
                         Text(
@@ -274,7 +324,9 @@ internal fun ExpandableCard(
 internal fun MetricList(rows: List<Metric>) {
     Column {
         rows.forEachIndexed { index, row ->
-            if (index > 0) RowDivider()
+            if (index > 0) {
+                Box(Modifier.fillMaxWidth().height(1.dp).background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)))
+            }
             MetricRow(row)
         }
     }
@@ -283,7 +335,7 @@ internal fun MetricList(rows: List<Metric>) {
 @Composable
 internal fun MetricRow(row: Metric) {
     var open by rememberSaveable { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         val labelModifier = if (row.explanation != null) {
             Modifier.weight(1f).clickable(
                 role = Role.Button,
@@ -299,9 +351,17 @@ internal fun MetricRow(row: Metric) {
             modifier = labelModifier,
         )
         Spacer(Modifier.width(12.dp))
+        val chip = row.signal != null || row.explanation == R.string.fund_ex_pe
+        val tint = when (row.signal) {
+            true -> LocalPalette.current.upTint
+            false -> LocalPalette.current.downTint
+            null -> MaterialTheme.colorScheme.surfaceContainerHighest
+        }
         Text(
             row.value,
-            style = MaterialTheme.typography.bodyLarge,
+            modifier = if (chip) Modifier.background(tint, RoundedCornerShape(8.dp))
+                .padding(horizontal = 6.dp, vertical = 2.dp) else Modifier,
+            style = MaterialTheme.typography.bodyMedium,
             color = row.signal?.let { trendColor(it) } ?: MaterialTheme.colorScheme.onSurface,
             textAlign = TextAlign.End,
             maxLines = 2,

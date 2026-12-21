@@ -25,6 +25,15 @@ object YahooParser {
         val adjClose: Double? = null,
     )
 
+    /** One spark result's price summary; [time] is epoch milliseconds, 0 when missing. */
+    data class SparkQuote(
+        val price: Double,
+        val previousClose: Double? = null,
+        val sessionPreviousClose: Double? = null,
+        val time: Long = 0L,
+        val currency: String? = null,
+    )
+
     /** One chart response: the meta block plus its price bars. */
     data class Chart(
         val symbol: String = "",
@@ -62,7 +71,8 @@ object YahooParser {
     )
 
     fun parseChart(json: String): Chart {
-        val chart = JSONObject(json).optJSONObject("chart") ?: return Chart(error = "No data")
+        val chart = JsonDepth.guard(json) { JSONObject(json) }.optJSONObject("chart")
+            ?: return Chart(error = "No data")
         val problem = chart.optJSONObject("error")
         val errorCode = problem?.let { str(it, "code") }
         val error = problem?.let { str(it, "description") } ?: errorCode
@@ -250,8 +260,29 @@ object YahooParser {
         )
     }
 
+    /** Parses the batched spark response into quotes keyed by symbol; unusable entries are skipped. */
+    fun parseSpark(json: String): Map<String, SparkQuote> {
+        val spark = JsonDepth.guard(json) { JSONObject(json) }.optJSONObject("spark") ?: return emptyMap()
+        val results = spark.optJSONArray("result") ?: return emptyMap()
+        val out = LinkedHashMap<String, SparkQuote>()
+        for (i in 0 until results.length()) {
+            val result = results.optJSONObject(i) ?: continue
+            val meta = result.optJSONArray("response")?.optJSONObject(0)?.optJSONObject("meta") ?: continue
+            val symbol = str(result, "symbol") ?: str(meta, "symbol") ?: continue
+            val price = num(meta, "regularMarketPrice") ?: continue
+            out[symbol] = SparkQuote(
+                price = price,
+                previousClose = num(meta, "previousClose") ?: num(meta, "chartPreviousClose"),
+                sessionPreviousClose = num(meta, "previousClose"),
+                time = (num(meta, "regularMarketTime") ?: 0.0).toLong() * 1000L,
+                currency = str(meta, "currency"),
+            )
+        }
+        return out
+    }
+
     fun parseSearch(json: String): List<SearchResult> {
-        val quotes = JSONObject(json).optJSONArray("quotes") ?: return emptyList()
+        val quotes = JsonDepth.guard(json) { JSONObject(json) }.optJSONArray("quotes") ?: return emptyList()
         val out = ArrayList<SearchResult>()
         for (i in 0 until quotes.length()) {
             val o = quotes.optJSONObject(i) ?: continue
@@ -269,12 +300,13 @@ object YahooParser {
     }
 
     fun parseNews(json: String): List<NewsItem> {
-        val news = JSONObject(json).optJSONArray("news") ?: return emptyList()
+        val news = JsonDepth.guard(json) { JSONObject(json) }.optJSONArray("news") ?: return emptyList()
         val out = ArrayList<NewsItem>()
         for (i in 0 until news.length()) {
             val o = news.optJSONObject(i) ?: continue
             val title = str(o, "title") ?: continue
             val link = str(o, "link") ?: continue
+            if (!SafeLinks.isWebUrl(link)) continue
             val publisher = str(o, "publisher").orEmpty()
             val thumbnail = NewsMedia.pick(resolutions(o.optJSONObject("thumbnail")))
             val classification = NewsClassifier.classify(title, publisher, link)

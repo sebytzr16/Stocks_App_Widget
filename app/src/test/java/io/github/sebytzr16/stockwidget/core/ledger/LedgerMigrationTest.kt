@@ -20,6 +20,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.IOException
+import java.math.BigDecimal
 
 class LedgerMigrationTest {
     @get:Rule val temp = TemporaryFolder()
@@ -62,6 +63,35 @@ class LedgerMigrationTest {
         assertTrue(File(temp.root, "ledger.json").delete())
         assertEquals(2, requireNotNull(FileStore(temp.root).loadLedger(market, now = 789).ledger).transactions.size)
         assertArrayEquals(original, backup.readBytes())
+    }
+
+    @Test
+    fun exactLegacyBalancesSurviveAnUnrelatedSave() {
+        val tiny = BigDecimal("1E-151")
+        val cost = BigDecimal("9".repeat(145))
+        val holding = Holding(tiny.toDouble(), cost.toDouble(), tiny, cost)
+        val ledger = migrateHoldings(mapOf("AAPL" to holding), market, 1L)
+        val opening = ledger.transactions.single()
+        assertEquals(tiny, opening.quantity)
+        assertEquals(cost, opening.unitPrice)
+        temp.newFile("ledger.json").writeText(LedgerCodec.encode(ledger))
+        val store = FileStore(temp.root)
+        val loaded = requireNotNull(store.loadLedger(market, 2L).ledger)
+        val extra = opening.copy(id = "other", quantity = BigDecimal.ONE, unitPrice = BigDecimal.TEN)
+        store.saveLedger(loaded.copy(transactions = loaded.transactions + extra))
+        assertEquals(listOf(opening, extra), FileStore(temp.root).loadLedger(market, 3L).ledger?.transactions)
+    }
+
+    @Test
+    fun generatedTransactionsOutsideLedgerLimitsAreRejectedBeforeSaving() {
+        val dir = temp.newFolder()
+        val store = FileStore(dir)
+        val unsafe = Transaction(
+            "unsafe", "ABC", TransactionType.BUY, 1,
+            quantity = BigDecimal.ONE, unitPrice = "1E+400".toBigDecimal(), currency = "USD",
+        )
+        assertThrows(IOException::class.java) { store.saveLedger(Ledger(listOf(unsafe))) }
+        assertFalse(File(dir, "ledger.json").exists())
     }
 
     @Test

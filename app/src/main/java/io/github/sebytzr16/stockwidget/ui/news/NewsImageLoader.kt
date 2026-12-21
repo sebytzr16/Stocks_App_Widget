@@ -3,6 +3,7 @@ package io.github.sebytzr16.stockwidget.ui.news
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.ConnectivityManager
 import android.util.LruCache
 import io.github.sebytzr16.stockwidget.core.YahooClient
 import kotlinx.coroutines.CoroutineScope
@@ -35,6 +36,17 @@ internal fun newsImageUri(url: String): URI? =
         it.scheme.equals("https", ignoreCase = true) && it.host?.lowercase() in imageHosts &&
             it.rawUserInfo == null && (it.port == -1 || it.port == 443)
     }
+
+internal fun newsImageDownloadAllowed(dataSaverEnabled: Boolean): Boolean = !dataSaverEnabled
+
+/** Serves a cached thumbnail first; network downloads are skipped while Data Saver is on. */
+internal fun <T> cachedOrDownloaded(cached: () -> T?, downloadAllowed: Boolean, download: () -> T?): T? =
+    cached() ?: if (downloadAllowed) download() else null
+
+private fun isDataSaverEnabled(context: Context): Boolean {
+    val manager = context.getSystemService(ConnectivityManager::class.java) ?: return false
+    return manager.restrictBackgroundStatus == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED
+}
 
 internal fun newsImageRedirect(from: URI, location: String): URI? =
     runCatching { from.resolve(location) }.getOrNull()
@@ -149,7 +161,8 @@ object NewsImageLoader {
 
     suspend fun load(context: Context, url: String): Bitmap? {
         val uri = newsImageUri(url) ?: return null
-        val dir = File(context.applicationContext.cacheDir, "news-thumbs")
+        val app = context.applicationContext
+        val dir = File(app.cacheDir, "news-thumbs")
         val call = synchronized(lock) {
             memory.get(url)?.let { return it }
             pending[url] ?: scope.async(start = CoroutineStart.LAZY) {
@@ -159,10 +172,16 @@ object NewsImageLoader {
                         diskInitialized = true
                     }
                 }
-                val file = fileFor(dir, url)
-                val bitmap = readDisk(file) ?: downloadNewsImage(
-                    uri, { it.toURL().openConnection() as HttpURLConnection }, ::decode,
-                )?.also { writeDisk(file, it) }
+                val file = newsImageThumbFile(dir, url)
+                val bitmap = cachedOrDownloaded(
+                    cached = { readDisk(file) },
+                    downloadAllowed = newsImageDownloadAllowed(isDataSaverEnabled(app)),
+                    download = {
+                        downloadNewsImage(
+                            uri, { it.toURL().openConnection() as HttpURLConnection }, ::decode,
+                        )?.also { writeDisk(file, it) }
+                    },
+                )
                 if (bitmap != null) memory.put(url, bitmap)
                 bitmap
             }.also { request ->
@@ -221,9 +240,9 @@ object NewsImageLoader {
             }
         }
     }
+}
 
-    private fun fileFor(dir: File, url: String): File {
-        val digest = MessageDigest.getInstance("SHA-256").digest(url.toByteArray(Charsets.UTF_8))
-        return File(dir, digest.joinToString("") { "%02x".format(it) } + ".img")
-    }
+internal fun newsImageThumbFile(dir: File, url: String): File {
+    val digest = MessageDigest.getInstance("SHA-256").digest(url.toByteArray(Charsets.UTF_8))
+    return File(dir, digest.joinToString("") { "%02x".format(it) } + ".img")
 }

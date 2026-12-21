@@ -36,6 +36,10 @@ internal data class ReturnWindow(val first: Int, val last: Int, val interrupted:
 
 object PortfolioReturns {
     private val mc = MathContext.DECIMAL128
+    private const val MAX_XIRR = 100.0 // 10,000% as a fraction
+    private const val XIRR_TOLERANCE = 1e-13
+
+    internal fun isValidXirr(rate: Double) = rate > -1.0 && rate <= MAX_XIRR
 
     internal fun returnWindow(points: List<PortfolioHistoryPoint>): ReturnWindow? {
         val last = points.indexOfLast { it.marketValue != null && it.contributions != null }
@@ -62,7 +66,8 @@ object PortfolioReturns {
         if (window.any { (it.marketValue?.signum() ?: 0) < 0 }) return PortfolioPerformance()
         val chain = growthChain(window)
         val twr = chain.finalFactor?.takeIf { chain.invested }?.subtract(BigDecimal.ONE)
-        val xirr = xirrFor(window)
+        val flows = netFlows(investorFlows(window).orEmpty())
+        val xirr = solveXirr(flows)
         return PortfolioPerformance(
             twr = twr,
             xirr = xirr,
@@ -73,6 +78,7 @@ object PortfolioReturns {
             },
             xirrIssue = when {
                 xirr != null -> null
+                !hasEnoughHistory(flows) -> PortfolioReturnIssue.NOT_ENOUGH_HISTORY
                 chain.invested -> PortfolioReturnIssue.NO_RETURN
                 else -> PortfolioReturnIssue.NOT_ENOUGH_HISTORY
             },
@@ -139,7 +145,7 @@ object PortfolioReturns {
      * XIRR only needs the endpoint values and the investor flows, so a missing intermediate
      * price does not make it unavailable.
      */
-    private fun xirrFor(points: List<PortfolioHistoryPoint>): Double? {
+    private fun investorFlows(points: List<PortfolioHistoryPoint>): List<Pair<LocalDate, BigDecimal>>? {
         val first = points.first().marketValue ?: return null
         val last = points.last().marketValue ?: return null
         var previousContributions = points.first().contributions ?: return null
@@ -154,14 +160,24 @@ object PortfolioReturns {
             previousContributions = contributions
         }
         flows += points.last().date to last
-        return xirr(flows)
+        return flows
     }
 
     /** Spreadsheet XIRR convention: investor-signed cash flows and actual days divided by 365. */
-    fun xirr(cashFlows: List<Pair<LocalDate, BigDecimal>>): Double? {
+    fun xirr(cashFlows: List<Pair<LocalDate, BigDecimal>>): Double? = solveXirr(netFlows(cashFlows))
+
+    private fun netFlows(cashFlows: List<Pair<LocalDate, BigDecimal>>): List<Map.Entry<LocalDate, BigDecimal>> {
         val net = sortedMapOf<LocalDate, BigDecimal>()
         for ((date, cash) in cashFlows) net[date] = (net[date] ?: BigDecimal.ZERO) + cash
-        val flows = net.entries.filter { it.value.signum() != 0 }
+        return net.entries.filter { it.value.signum() != 0 }
+    }
+
+    // A long chart window can have only a few days of actual investment.
+    private fun hasEnoughHistory(flows: List<Map.Entry<LocalDate, BigDecimal>>) =
+        flows.isNotEmpty() && flows.last().key.toEpochDay() - flows.first().key.toEpochDay() >= 30
+
+    private fun solveXirr(flows: List<Map.Entry<LocalDate, BigDecimal>>): Double? {
+        if (!hasEnoughHistory(flows)) return null
         if (flows.none { it.value.signum() < 0 } || flows.none { it.value.signum() > 0 }) return null
         val scale = flows.maxOf { it.value.abs() }
         val firstDay = flows.first().key.toEpochDay()
@@ -190,30 +206,27 @@ object PortfolioReturns {
         }
 
         fun residual(logRate: Double) = discounted(logRate).first
-        fun rate(logRate: Double): Double? = expm1(logRate).takeIf { it.isFinite() && it > -1.0 }
+        val minLog = ln1p(Math.nextUp(-1.0))
+        val maxLog = ln1p(MAX_XIRR)
+        fun rate(logRate: Double): Double? =
+            if (logRate == maxLog) MAX_XIRR else expm1(logRate).takeIf(::isValidXirr)
 
         val guess = ln1p(0.10)
-        var estimate = guess
-        // Start from the spreadsheet's default guess, also allowing a root where NPV
-        // touches zero without changing sign. Fall back to bisection if Newton stalls.
-        for (attempt in 0 until 50) {
-            val (value, slope) = discounted(estimate)
-            if (abs(value) <= 1e-13) return rate(estimate)
-            val next = estimate - value / slope
-            if (next !in -36.0..709.0 || next == estimate) break
-            estimate = next
-        }
+        // Search outward from the spreadsheet guess for a sign change within the allowed rates.
         val initial = residual(guess)
+        if (abs(initial) <= XIRR_TOLERANCE) return rate(guess)
         var left = guess
         var right = guess
         var leftValue = initial
         var rightValue = initial
         var step = 0.125
-        while (left > -36.0 || right < 709.0) {
-            val nextLeft = (left - step).coerceAtLeast(-36.0)
-            val nextRight = (right + step).coerceAtMost(709.0)
+        while (left > minLog || right < maxLog) {
+            val nextLeft = (left - step).coerceAtLeast(minLog)
+            val nextRight = (right + step).coerceAtMost(maxLog)
             val nextLeftValue = residual(nextLeft)
             val nextRightValue = residual(nextRight)
+            if (abs(nextLeftValue) <= XIRR_TOLERANCE) return rate(nextLeft)
+            if (abs(nextRightValue) <= XIRR_TOLERANCE) return rate(nextRight)
             val bracket = when {
                 nextLeftValue * leftValue <= 0.0 -> nextLeft to left
                 nextRightValue * rightValue <= 0.0 -> right to nextRight
@@ -222,11 +235,14 @@ object PortfolioReturns {
             if (bracket != null) {
                 var (low, high) = bracket
                 val lowSign = residual(low) < 0.0
+                var estimate = (low + high) / 2
                 repeat(100) {
-                    val mid = (low + high) / 2
-                    val value = residual(mid)
-                    if (abs(value) <= 1e-13) return rate(mid)
-                    if ((value < 0.0) == lowSign) low = mid else high = mid
+                    val (value, slope) = discounted(estimate)
+                    if (!value.isFinite()) return null
+                    if (abs(value) <= XIRR_TOLERANCE) return rate(estimate)
+                    if ((value < 0.0) == lowSign) low = estimate else high = estimate
+                    val next = estimate - value / slope
+                    estimate = if (next > low && next < high) next else (low + high) / 2
                 }
                 return null
             }

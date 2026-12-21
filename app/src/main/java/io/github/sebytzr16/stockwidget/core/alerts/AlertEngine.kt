@@ -53,12 +53,18 @@ object AlertEngine {
 
     private const val DAY_MS = 86_400_000L
 
+    /** Tolerance for percent-return comparisons, so 20% is not missed by binary rounding. */
+    private const val PERCENT_EPSILON = 1e-9
+
     fun evaluate(
         alerts: List<PriceAlert>,
         quotes: Map<String, Quote>,
         dailyCloses: Map<String, List<PricePoint>> = emptyMap(),
         now: Long = System.currentTimeMillis(),
         refreshMinutes: Int = 30,
+        // Cost basis in quote-currency units per symbol, from the ledger's holdings. Cost-basis
+        // alerts without a positive cost here wait instead of firing on an unknown return.
+        costBasis: Map<String, Double> = emptyMap(),
     ): AlertEvaluation {
         val hits = ArrayList<AlertHit>()
         val waiting = LinkedHashSet<Long>()
@@ -72,7 +78,14 @@ object AlertEngine {
                 waiting += alert.id
                 return@map alert
             }
-            val outcome = evaluateOne(alert, quote, dailyCloses[alert.symbol].orEmpty(), now)
+            val cost = if (alert.kind.isCost) {
+                costBasis[alert.symbol]?.takeIf { it.isFinite() && it > 0.0 }
+                    ?: run {
+                        waiting += alert.id
+                        return@map alert
+                    }
+            } else null
+            val outcome = evaluateOne(alert, quote, dailyCloses[alert.symbol].orEmpty(), now, cost)
             if (outcome.hit) {
                 hits += AlertHit(alert, quote, outcome.percent, outcome.level, volumeRatio = outcome.volumeRatio)
                 // A fire-once alert disables itself once it has triggered.
@@ -107,7 +120,7 @@ object AlertEngine {
         val volumeRatio: Double? = null,
     )
 
-    private fun evaluateOne(alert: PriceAlert, q: Quote, closes: List<PricePoint>, now: Long): Outcome =
+    private fun evaluateOne(alert: PriceAlert, q: Quote, closes: List<PricePoint>, now: Long, costBasis: Double? = null): Outcome =
         when (alert.kind) {
             AlertKind.ABOVE -> crossing(alert, q.price, above = true, now = now)
             AlertKind.BELOW -> crossing(alert, q.price, above = false, now = now)
@@ -121,9 +134,80 @@ object AlertEngine {
             AlertKind.VOLUME_SPIKE -> volumeSpike(alert, q, now)
             AlertKind.RSI_ABOVE, AlertKind.RSI_BELOW, AlertKind.MACD_BULLISH, AlertKind.MACD_BEARISH,
             AlertKind.SMA_ABOVE, AlertKind.SMA_BELOW -> indicator(alert, q, closes, now)
+            AlertKind.TRAILING_STOP -> trailing(alert, q, now, rising = false)
+            AlertKind.TRAILING_RISE -> trailing(alert, q, now, rising = true)
+            AlertKind.COST_GAIN -> if (costBasis == null) Outcome(alert, false) else costReturn(alert, q.price, costBasis, now, gain = true)
+            AlertKind.COST_LOSS -> if (costBasis == null) Outcome(alert, false) else costReturn(alert, q.price, costBasis, now, gain = false)
             // Portfolio kinds need the whole portfolio, not one quote; see [evaluatePortfolio].
             AlertKind.PORTFOLIO_ABOVE, AlertKind.PORTFOLIO_BELOW, AlertKind.PORTFOLIO_MOVE -> Outcome(alert, false)
         }
+
+    /**
+     * Trailing stop/rise: [PriceAlert.baseline] is the running highest (or lowest) price seen
+     * since the alert was created. The first sample seeds that extreme without firing. Once it
+     * fires, the alert waits for a new extreme above the old peak (or below the old low) before
+     * it can fire again, so one dip from the same peak is announced only once.
+     */
+    private fun trailing(alert: PriceAlert, q: Quote, now: Long, rising: Boolean): Outcome {
+        val percent = alert.value
+        if (!percent.isFinite() || percent <= 0.0 || percent > 100.0 || !q.hasPrice) return Outcome(alert, false)
+        val prior = alert.baseline?.takeIf { it.isFinite() && it > 0.0 }
+        if (prior == null) return Outcome(alert.copy(baseline = q.price, armed = true), false)
+        val extreme = if (rising) minOf(prior, q.price) else maxOf(prior, q.price)
+        // A new extreme re-arms an alert that fired earlier; touching the old extreme does not.
+        val newExtreme = if (rising) q.price < prior else q.price > prior
+        val armed = alert.armed || newExtreme
+        // Compare at the exact decimal threshold: 90 + 10% is 99.0, not 99.00000000000001.
+        val extremeDecimal = java.math.BigDecimal.valueOf(extreme)
+        val fraction = java.math.BigDecimal.valueOf(percent).movePointLeft(2)
+        val trigger = if (rising) {
+            extremeDecimal.multiply(java.math.BigDecimal.ONE.add(fraction))
+        } else {
+            extremeDecimal.multiply(java.math.BigDecimal.ONE.subtract(fraction))
+        }
+        val price = java.math.BigDecimal.valueOf(q.price)
+        val hit = armed && if (rising) price >= trigger else price <= trigger
+        if (!hit) return Outcome(alert.copy(baseline = extreme, armed = armed), false)
+        val change = (q.price - extreme) / extreme * 100.0
+        return Outcome(
+            alert.copy(baseline = extreme, armed = false, lastFiredAt = now, lastFiredDay = localDay(q)),
+            true,
+            percent = change,
+        )
+    }
+
+    /**
+     * Unrealized return against the holding's cost basis: [AlertKind.COST_GAIN] fires when the
+     * return reaches +[PriceAlert.value]%, [AlertKind.COST_LOSS] when it reaches -value%. Like
+     * price crossings they fire once per crossing and re-arm only after the return moves back
+     * past the threshold by [REARM_MARGIN].
+     */
+    private fun costReturn(alert: PriceAlert, price: Double, costBasis: Double, now: Long, gain: Boolean): Outcome {
+        val threshold = alert.value
+        if (!threshold.isFinite() || threshold <= 0.0 || threshold > 100.0 || !price.isFinite() || price <= 0.0) {
+            return Outcome(alert, false)
+        }
+        val change = (price - costBasis) / costBasis * 100.0
+        val rearm = threshold * (1.0 - REARM_MARGIN)
+        // Keep the tolerance strictly below half the firing/re-arm hysteresis gap, so an accepted
+        // tiny threshold cannot fire and re-arm at the same unchanged return.
+        val epsilon = minOf(PERCENT_EPSILON, (threshold - rearm) / 4.0)
+        return if (gain) {
+            when {
+                alert.armed && change >= threshold - epsilon ->
+                    Outcome(alert.copy(armed = false, lastFiredAt = now), true, change)
+                !alert.armed && change <= rearm + epsilon -> Outcome(alert.copy(armed = true), false)
+                else -> Outcome(alert, false)
+            }
+        } else {
+            when {
+                alert.armed && change <= -threshold + epsilon ->
+                    Outcome(alert.copy(armed = false, lastFiredAt = now), true, change)
+                !alert.armed && change >= -rearm - epsilon -> Outcome(alert.copy(armed = true), false)
+                else -> Outcome(alert, false)
+            }
+        }
+    }
 
     /**
      * Daily closes the indicator alerts may use. While the exchange-local day is still being

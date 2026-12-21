@@ -664,4 +664,253 @@ class AlertEngineTest {
         assertEquals(setOf(73L, 74L), result.waiting)
         assertTrue(result.updated.all { it.enabled })
     }
+
+    // ---- Trailing stop/rise and cost-basis alerts -----------------------------------------
+
+    private fun runWithCost(
+        alert: PriceAlert,
+        q: Quote,
+        costBasis: Double?,
+        at: Long = now,
+    ) = AlertEngine.evaluate(
+        listOf(alert),
+        mapOf("AAPL" to q),
+        emptyMap(),
+        at,
+        30,
+        costBasis = if (costBasis == null) emptyMap() else mapOf("AAPL" to costBasis),
+    )
+
+    @Test
+    fun trailingStopSeedsTracksThePeakAndFiresOnceAtTheDrop() {
+        val alert = PriceAlert(80, "AAPL", AlertKind.TRAILING_STOP, 10.0)
+        // The first sample only seeds the peak.
+        val seeded = run(alert, quote(price = 100.0))
+        assertTrue(seeded.hits.isEmpty())
+        assertEquals(100.0, seeded.updated.single().baseline!!, 1e-9)
+        assertTrue(seeded.updated.single().armed)
+
+        // Just above the 10% trigger (100 -> 90): no fire, peak unchanged.
+        val aboveTrigger = run(seeded.updated.single(), quote(price = 90.5))
+        assertTrue(aboveTrigger.hits.isEmpty())
+        assertEquals(100.0, aboveTrigger.updated.single().baseline!!, 1e-9)
+
+        // Exactly 10% below the peak fires and reports the drop.
+        val fired = run(aboveTrigger.updated.single(), quote(price = 90.0))
+        assertEquals(listOf(80L), fired.hits.map { it.alert.id })
+        assertEquals(-10.0, fired.hits.single().percent!!, 1e-9)
+        assertFalse(fired.updated.single().armed)
+        assertEquals(100.0, fired.updated.single().baseline!!, 1e-9)
+        assertEquals(now, fired.updated.single().lastFiredAt)
+
+        // Still under the same peak: one dip is announced only once.
+        val repeat = run(fired.updated.single(), quote(price = 89.0))
+        assertTrue(repeat.hits.isEmpty())
+        assertFalse(repeat.updated.single().armed)
+        assertEquals(100.0, repeat.updated.single().baseline!!, 1e-9)
+
+        // A new high moves the peak up and re-arms; the next drop is measured from it.
+        val newHigh = run(repeat.updated.single(), quote(price = 105.0))
+        assertTrue(newHigh.hits.isEmpty())
+        assertEquals(105.0, newHigh.updated.single().baseline!!, 1e-9)
+        assertTrue(newHigh.updated.single().armed)
+
+        val secondFire = run(newHigh.updated.single(), quote(price = 94.5))
+        assertEquals(1, secondFire.hits.size)
+        assertEquals(-10.0, secondFire.hits.single().percent!!, 1e-9)
+        assertFalse(secondFire.updated.single().armed)
+    }
+
+    @Test
+    fun trailingRiseSeedsTracksTheLowAndFiresOnceAtTheRise() {
+        val alert = PriceAlert(81, "AAPL", AlertKind.TRAILING_RISE, 10.0)
+        val seeded = run(alert, quote(price = 100.0))
+        assertTrue(seeded.hits.isEmpty())
+        assertEquals(100.0, seeded.updated.single().baseline!!, 1e-9)
+
+        // A lower price moves the running low without firing.
+        val newLow = run(seeded.updated.single(), quote(price = 90.0))
+        assertTrue(newLow.hits.isEmpty())
+        assertEquals(90.0, newLow.updated.single().baseline!!, 1e-9)
+        assertTrue(newLow.updated.single().armed)
+
+        // Just below the 10% rise (90 -> 99): no fire.
+        val below = run(newLow.updated.single(), quote(price = 98.9))
+        assertTrue(below.hits.isEmpty())
+
+        // Exactly 10% above the low fires.
+        val fired = run(below.updated.single(), quote(price = 99.0))
+        assertEquals(1, fired.hits.size)
+        assertEquals(10.0, fired.hits.single().percent!!, 1e-9)
+        assertFalse(fired.updated.single().armed)
+        assertEquals(90.0, fired.updated.single().baseline!!, 1e-9)
+
+        // The same low cannot fire twice; a new low re-arms.
+        val repeat = run(fired.updated.single(), quote(price = 100.0))
+        assertTrue(repeat.hits.isEmpty())
+        assertFalse(repeat.updated.single().armed)
+
+        val lower = run(repeat.updated.single(), quote(price = 80.0))
+        assertTrue(lower.hits.isEmpty())
+        assertEquals(80.0, lower.updated.single().baseline!!, 1e-9)
+        assertTrue(lower.updated.single().armed)
+
+        val secondFire = run(lower.updated.single(), quote(price = 88.0))
+        assertEquals(1, secondFire.hits.size)
+        assertEquals(10.0, secondFire.hits.single().percent!!, 1e-9)
+    }
+
+    @Test
+    fun trailingAlertsDoNotRearmOnATouchOfTheOldExtreme() {
+        // Trailing stop fired at 90 from a 100 peak: a bounce to exactly 100 is not a new high.
+        val stop = PriceAlert(82, "AAPL", AlertKind.TRAILING_STOP, 10.0, baseline = 100.0, armed = false)
+        val touchedPeak = run(stop, quote(price = 100.0))
+        assertTrue(touchedPeak.hits.isEmpty())
+        assertFalse(touchedPeak.updated.single().armed)
+        assertEquals(100.0, touchedPeak.updated.single().baseline!!, 1e-9)
+        assertTrue(run(touchedPeak.updated.single(), quote(price = 90.0)).hits.isEmpty())
+        // A real new high re-arms and moves the peak.
+        val higher = run(touchedPeak.updated.single(), quote(price = 100.01))
+        assertTrue(higher.updated.single().armed)
+        assertEquals(100.01, higher.updated.single().baseline!!, 1e-9)
+
+        // Trailing rise fired at 99 from a 90 low: a dip to exactly 90 is not a new low.
+        val rise = PriceAlert(82, "AAPL", AlertKind.TRAILING_RISE, 10.0, baseline = 90.0, armed = false)
+        val touchedLow = run(rise, quote(price = 90.0))
+        assertTrue(touchedLow.hits.isEmpty())
+        assertFalse(touchedLow.updated.single().armed)
+        assertEquals(90.0, touchedLow.updated.single().baseline!!, 1e-9)
+        assertTrue(run(touchedLow.updated.single(), quote(price = 99.0)).hits.isEmpty())
+        val lower = run(touchedLow.updated.single(), quote(price = 89.99))
+        assertTrue(lower.updated.single().armed)
+        assertEquals(89.99, lower.updated.single().baseline!!, 1e-9)
+    }
+
+    @Test
+    fun trailingAndCostRejectInvalidThresholdsAndQuotesWithoutAPrice() {
+        for (value in listOf(0.0, -5.0, 101.0, Double.NaN)) {
+            for (kind in listOf(AlertKind.TRAILING_STOP, AlertKind.TRAILING_RISE)) {
+                val alert = PriceAlert(90, "AAPL", kind, value, baseline = 100.0)
+                val result = run(alert, quote(price = 1.0))
+                assertTrue(result.hits.isEmpty())
+                assertEquals(alert, result.updated.single())
+            }
+            for (kind in listOf(AlertKind.COST_GAIN, AlertKind.COST_LOSS)) {
+                val alert = PriceAlert(90, "AAPL", kind, value)
+                val result = runWithCost(alert, quote(price = 1.0), costBasis = 100.0)
+                assertTrue(result.hits.isEmpty())
+                assertEquals(alert, result.updated.single())
+            }
+        }
+        for (kind in listOf(AlertKind.TRAILING_STOP, AlertKind.TRAILING_RISE)) {
+            val valid = PriceAlert(91, "AAPL", kind, 10.0, baseline = 100.0)
+            val noPrice = run(valid, quote(price = 0.0))
+            assertTrue(noPrice.hits.isEmpty())
+            assertEquals(valid, noPrice.updated.single())
+        }
+    }
+
+    @Test
+    fun costGainFiresAtTheReturnThresholdAndRearmsAfterMargin() {
+        val alert = PriceAlert(83, "AAPL", AlertKind.COST_GAIN, 20.0)
+        // Cost 50.0: price 59.99 is +19.98%, just under +20%.
+        val below = runWithCost(alert, quote(price = 59.99), costBasis = 50.0)
+        assertTrue(below.hits.isEmpty())
+        assertTrue(below.updated.single().armed)
+
+        // Exactly +20% fires.
+        val fired = runWithCost(below.updated.single(), quote(price = 60.0), costBasis = 50.0)
+        assertEquals(listOf(83L), fired.hits.map { it.alert.id })
+        assertEquals(20.0, fired.hits.single().percent!!, 1e-9)
+        assertFalse(fired.updated.single().armed)
+        assertEquals(now, fired.updated.single().lastFiredAt)
+
+        // Still above the threshold: no repeat and no re-arm.
+        val still = runWithCost(fired.updated.single(), quote(price = 61.0), costBasis = 50.0)
+        assertTrue(still.hits.isEmpty())
+        assertFalse(still.updated.single().armed)
+
+        // Between the threshold and the 19.9% re-arm level (+19.94%): still not re-armed.
+        val inBand = runWithCost(still.updated.single(), quote(price = 59.97), costBasis = 50.0)
+        assertTrue(inBand.hits.isEmpty())
+        assertFalse(inBand.updated.single().armed)
+
+        // Back below the 19.9% re-arm level: re-armed without firing.
+        val rearmed = runWithCost(inBand.updated.single(), quote(price = 59.9), costBasis = 50.0)
+        assertTrue(rearmed.hits.isEmpty())
+        assertTrue(rearmed.updated.single().armed)
+
+        val again = runWithCost(rearmed.updated.single(), quote(price = 60.0), costBasis = 50.0)
+        assertEquals(1, again.hits.size)
+    }
+
+    @Test
+    fun costLossFiresAtMinusThresholdAndRearmsAfterMargin() {
+        val alert = PriceAlert(84, "AAPL", AlertKind.COST_LOSS, 15.0)
+        // Cost 100: 85.01 is -14.99%, not yet -15%.
+        val above = runWithCost(alert, quote(price = 85.01), costBasis = 100.0)
+        assertTrue(above.hits.isEmpty())
+        assertTrue(above.updated.single().armed)
+
+        // Exactly -15% fires.
+        val fired = runWithCost(above.updated.single(), quote(price = 85.0), costBasis = 100.0)
+        assertEquals(listOf(84L), fired.hits.map { it.alert.id })
+        assertEquals(-15.0, fired.hits.single().percent!!, 1e-9)
+        assertFalse(fired.updated.single().armed)
+
+        // Still below: one loss crossing is announced once.
+        assertTrue(runWithCost(fired.updated.single(), quote(price = 84.0), 100.0).hits.isEmpty())
+
+        // Between the threshold and the -14.925% re-arm level (-14.95%): still not re-armed.
+        val inBand = runWithCost(fired.updated.single(), quote(price = 85.05), costBasis = 100.0)
+        assertTrue(inBand.hits.isEmpty())
+        assertFalse(inBand.updated.single().armed)
+
+        // Back above the -14.925% re-arm level: re-armed without firing.
+        val rearmed = runWithCost(inBand.updated.single(), quote(price = 85.2), costBasis = 100.0)
+        assertTrue(rearmed.hits.isEmpty())
+        assertTrue(rearmed.updated.single().armed)
+
+        assertEquals(1, runWithCost(rearmed.updated.single(), quote(price = 85.0), 100.0).hits.size)
+    }
+
+    @Test
+    fun tinyCostThresholdsDoNotFireAndRearmAtUnchangedCost() {
+        // 1e-9% was at or below the old tolerance, so an unchanged return satisfied both the
+        // firing and the re-arm check and repeated notifications every pass.
+        for (kind in listOf(AlertKind.COST_GAIN, AlertKind.COST_LOSS)) {
+            val alert = PriceAlert(87, "AAPL", kind, 1e-9)
+            val unchanged = runWithCost(alert, quote(price = 100.0), costBasis = 100.0)
+            assertTrue("$kind must not fire at 0%", unchanged.hits.isEmpty())
+            assertTrue("$kind stays armed", unchanged.updated.single().armed)
+            val again = runWithCost(unchanged.updated.single(), quote(price = 100.0), costBasis = 100.0)
+            assertTrue(again.hits.isEmpty())
+            assertTrue(again.updated.single().armed)
+        }
+    }
+
+    @Test
+    fun costAlertsWaitWithoutAPositiveCostBasis() {
+        val gain = PriceAlert(85, "AAPL", AlertKind.COST_GAIN, 20.0)
+        val loss = PriceAlert(86, "AAPL", AlertKind.COST_LOSS, 15.0)
+        val q = quote(price = 200.0)
+        for (basis in listOf(null, 0.0, Double.NaN)) {
+            val result = runWithCost(gain, q, basis)
+            assertTrue(result.hits.isEmpty())
+            assertEquals(setOf(85L), result.waiting)
+            assertTrue(result.updated.single().armed)
+        }
+        // A cost-basis alert for a symbol not in the holdings waits too.
+        val missing = AlertEngine.evaluate(
+            listOf(loss), mapOf("AAPL" to q), emptyMap(), now, 30, mapOf("MSFT" to 100.0),
+        )
+        assertTrue(missing.hits.isEmpty())
+        assertEquals(setOf(86L), missing.waiting)
+        assertTrue(missing.updated.single().armed)
+
+        // Once a positive cost is supplied, the same price fires the gain alert.
+        val fired = runWithCost(gain, q, costBasis = 100.0)
+        assertEquals(1, fired.hits.size)
+        assertEquals(100.0, fired.hits.single().percent!!, 1e-9)
+    }
 }

@@ -13,9 +13,16 @@ import io.github.sebytzr16.stockwidget.core.widget.WidgetConfigCodec
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import java.math.BigDecimal
 
 /** Hand-written JSON for what the app persists; no reflection, so R8 can shrink freely. */
 object Codec {
+
+    /** Longest plain-text event amount accepted from or written to a market file. */
+    private const val MAX_EVENT_CHARS = 40L
+
+    /** Raw token bound before parsing: allows sign, decimal point and exponent text. */
+    private val MAX_EVENT_RAW_CHARS = (MAX_EVENT_CHARS + 16L).toInt()
 
     fun encodeUser(u: UserData): String = encodeUserObject(u).toString()
 
@@ -59,10 +66,33 @@ object Codec {
                         .putOpt("lp", it.lastPrice?.takeIf { value -> value.isFinite() && value > 0.0 })
                         .putOpt("lts", it.lastSampleAt.takeIf { at -> at > 0L })
                         .putOpt("is", it.indicatorSide.takeIf { side -> side != 0 })
+                        .putOpt("sz", it.snoozedUntil.takeIf { until -> until > 0L })
                 )
             }
             u.unknownAlerts.forEach { put(JSONObject(it.json)) }
         })
+        if (u.alertHistory.isNotEmpty()) {
+            put("alertHistory", JSONArray().apply {
+                u.alertHistory.take(MAX_ALERT_HISTORY).forEach { e ->
+                    put(
+                        JSONObject().put("id", e.alertId).put("s", e.symbol).put("k", e.kind.name)
+                            .put("v", e.threshold.takeIf { it.isFinite() } ?: 0.0).put("t", e.at)
+                            .putOpt(
+                                "p",
+                                e.price?.takeIf {
+                                    it.isFinite() && (it > 0.0 || (e.kind.isPortfolio && it >= 0.0))
+                                },
+                            )
+                            .putOpt("cur", e.currency.takeIf { it.isNotBlank() })
+                            .putOpt("rule", e.value.takeIf { it.isFinite() && it != e.threshold })
+                            .put("pct", e.percent?.takeIf { it.isFinite() } ?: JSONObject.NULL)
+                            .putOpt("lv", e.level?.takeIf { it.isFinite() })
+                            .putOpt("pv", e.portfolioValue?.takeIf { it.isFinite() })
+                            .putOpt("vr", e.volumeRatio?.takeIf { it.isFinite() }),
+                    )
+                }
+            })
+        }
         put("notes", JSONObject().apply { u.notes.forEach { (s, n) -> put(s, n) } })
         put("widgets", JSONObject().apply {
             u.widgets.forEach { (id, symbols) -> put(id.toString(), JSONArray().apply { symbols.forEach { put(it) } }) }
@@ -91,7 +121,7 @@ object Codec {
         }
     }
 
-    fun decodeUser(json: String): UserData = decodeUser(JSONObject(json))
+    fun decodeUser(json: String): UserData = decodeUser(JsonDepth.guard(json) { JSONObject(json) })
 
     internal fun decodeUser(o: JSONObject): UserData {
         val items = o.optJSONArray("items").objects().mapNotNull { i ->
@@ -173,8 +203,40 @@ object Codec {
                 lastPrice = if (a.isNull("lp")) null else a.optDouble("lp", Double.NaN).takeIf { it.isFinite() && it > 0.0 },
                 lastSampleAt = a.optLong("lts", 0L),
                 indicatorSide = a.optInt("is", 0).coerceIn(-1, 1),
+                snoozedUntil = a.optLong("sz", 0L).coerceAtLeast(0L),
             )
         }
+        val storedSettings = o.optJSONObject("settings")
+        val alertHistory = o.optJSONArray("alertHistory").objects().mapNotNull { h ->
+            val kind = alertKind(h.optString("k")) ?: return@mapNotNull null
+            val symbol = h.optString("s").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val at = h.optLong("t", 0L).takeIf { it > 0L } ?: return@mapNotNull null
+            fun optional(key: String): Double? =
+                if (h.isNull(key)) null else h.optDouble(key, Double.NaN).takeIf { it.isFinite() }
+            // Older delivery rows used p for percent. Price rows used p for price
+            // and usually carried a currency. New rows always include pct, even if null.
+            val legacyPercent = !h.has("pct") && !h.has("cur") &&
+                (h.has("pv") || h.has("lv") || h.has("vr") ||
+                    storedSettings?.has("quietHours") == true ||
+                    (storedSettings == null && (kind == AlertKind.MOVE || kind == AlertKind.PCT_PERIOD)))
+            val threshold = optional("v") ?: 0.0
+            AlertHistoryEntry(
+                alertId = h.optLong("id", 0L),
+                symbol = symbol,
+                kind = kind,
+                threshold = threshold,
+                value = optional("rule") ?: threshold,
+                price = if (legacyPercent) null else optional("p")?.takeIf {
+                    it.isFinite() && (it > 0.0 || (kind.isPortfolio && it >= 0.0))
+                },
+                at = at,
+                currency = h.optString("cur").takeIf { it.isNotBlank() } ?: "",
+                percent = optional(if (legacyPercent) "p" else "pct"),
+                level = optional("lv"),
+                portfolioValue = optional("pv"),
+                volumeRatio = optional("vr"),
+            )
+        }.sortedByDescending { it.at }.take(MAX_ALERT_HISTORY)
         val notes = o.optJSONObject("notes").entries { s, v -> (v as? String)?.let { s to it } }.toMap()
         val widgets = o.optJSONObject("widgets").entries { id, v ->
             val list = (v as? JSONArray)?.let { a -> (0 until a.length()).mapNotNull { a.optString(it).takeIf { s -> s.isNotBlank() } } }
@@ -227,12 +289,13 @@ object Codec {
             (0 until a.length()).mapNotNull { a.optString(it).takeIf { s -> s.isNotBlank() } }.toSet()
         }.orEmpty()
         return UserData(
-            listedItems, holdings, alerts, notes, widgets, decodeSettings(o.optJSONObject("settings")), widgetThemes,
+            listedItems, holdings, alerts, notes, widgets, decodeSettings(storedSettings), widgetThemes,
             widgetConfigs, rawConfigs, watchlists, activeWatchlistId, detachedIds.intersect(rawConfigs.keys),
             dripSymbols = dripSymbols,
             portfolioBenchmark = o.optString("portfolioBenchmark").takeIf(DeepLinks::isValidSymbol),
             portfolioTargets = targets,
             unknownAlerts = unknownAlerts,
+            alertHistory = alertHistory,
         )
     }
 
@@ -261,7 +324,7 @@ object Codec {
     }.toString()
 
     fun decodeMarket(json: String): MarketData {
-        val o = JSONObject(json)
+        val o = JsonDepth.guard(json) { JSONObject(json) }
         val legacy = o.optInt("v", 1) < 2
         val quotes = o.optJSONObject("quotes").entries { symbol, value ->
             val quote = value as? JSONObject ?: return@entries null
@@ -323,11 +386,16 @@ object Codec {
         put("c", e.currency)
         put("t", e.fetchedAt)
         put("d", JSONArray().apply {
-            e.dividends.forEach { put(JSONArray().put(it.epochMs).put(it.amountPerShare.toPlainString())) }
+            e.dividends.forEach { d ->
+                // A value too large to render is not Yahoo data; skip it instead of allocating.
+                plain(d.amountPerShare)?.let { put(JSONArray().put(d.epochMs).put(it)) }
+            }
         })
         put("s", JSONArray().apply {
-            e.splits.forEach {
-                put(JSONArray().put(it.epochMs).put(it.numerator.toPlainString()).put(it.denominator.toPlainString()))
+            e.splits.forEach { s ->
+                val numerator = plain(s.numerator) ?: return@forEach
+                val denominator = plain(s.denominator) ?: return@forEach
+                put(JSONArray().put(s.epochMs).put(numerator).put(denominator))
             }
         })
     }
@@ -338,7 +406,7 @@ object Codec {
         for (i in 0 until (dividendArray?.length() ?: 0)) {
             val row = dividendArray?.optJSONArray(i) ?: continue
             val time = row.optLong(0, 0L).takeIf { it > 0L } ?: continue
-            val amount = row.optString(1).toBigDecimalOrNull() ?: continue
+            val amount = boundedDecimal(row.optString(1)) ?: continue
             if (amount.signum() < 0) continue
             dividends += DividendEvent(symbol, time, amount)
         }
@@ -347,8 +415,8 @@ object Codec {
         for (i in 0 until (splitArray?.length() ?: 0)) {
             val row = splitArray?.optJSONArray(i) ?: continue
             val time = row.optLong(0, 0L).takeIf { it > 0L } ?: continue
-            val numerator = row.optString(1).toBigDecimalOrNull() ?: continue
-            val denominator = row.optString(2).toBigDecimalOrNull() ?: continue
+            val numerator = boundedDecimal(row.optString(1)) ?: continue
+            val denominator = boundedDecimal(row.optString(2)) ?: continue
             if (numerator.signum() <= 0 || denominator.signum() <= 0) continue
             splits += SplitEvent(symbol, time, numerator, denominator)
         }
@@ -359,6 +427,26 @@ object Codec {
             splits = splits,
             fetchedAt = o.optLong("t", 0L),
         )
+    }
+
+    /**
+     * Event amounts are short decimals. A value whose plain rendering would be huge (a crafted
+     * exponent or millions of digits) is corrupt data: toPlainString() would allocate without
+     * bound, so it is dropped instead.
+     */
+    private fun boundedDecimal(value: String): BigDecimal? {
+        if (value.length > MAX_EVENT_RAW_CHARS) return null
+        return value.toBigDecimalOrNull()?.takeIf { plainLength(it) <= MAX_EVENT_CHARS }
+    }
+
+    private fun plain(value: BigDecimal): String? =
+        if (plainLength(value) <= MAX_EVENT_CHARS) value.toPlainString() else null
+
+    private fun plainLength(value: BigDecimal): Long {
+        val precision = value.precision().toLong()
+        val scale = value.scale().toLong()
+        val digits = if (scale <= 0L) precision - scale else maxOf(precision, scale + 1L) + 1L
+        return digits + if (value.signum() < 0) 1L else 0L
     }
 
     private fun encodeMovers(s: MoversSnapshot) = JSONObject().apply {
@@ -405,6 +493,7 @@ object Codec {
         .put("dynamic", s.dynamicColor)
         .put("every", s.refreshMinutes)
         .put("open", s.onlyWhenOpen)
+        .put("wifiOnly", s.wifiOnlyRefresh)
         .put("ext", s.extendedHours)
         .put("alerts", s.alertsEnabled)
         .put("home", s.homeCurrency)
@@ -419,6 +508,9 @@ object Codec {
         .put("privacyMask", s.privacyMask)
         .put("appLockEnabled", s.appLockEnabled)
         .put("hideAppContent", s.hideAppContent)
+        .put("quietHours", s.quietHoursEnabled)
+        .put("quietStart", s.quietStartMinutes)
+        .put("quietEnd", s.quietEndMinutes)
         .put("chartStyle", encodeChartStyle(s.chartStyle))
         .put("csvMapping", JSONObject().apply { s.csvMapping.forEach { (field, header) -> put(field, header) } })
         .put("autoBackup", s.autoBackup.name)
@@ -438,6 +530,7 @@ object Codec {
             dynamicColor = o.optBoolean("dynamic", d.dynamicColor),
             refreshMinutes = RefreshSchedule.decode(o.optInt("every", d.refreshMinutes)),
             onlyWhenOpen = o.optBoolean("open", d.onlyWhenOpen),
+            wifiOnlyRefresh = o.optBoolean("wifiOnly", d.wifiOnlyRefresh),
             extendedHours = o.optBoolean("ext", d.extendedHours),
             alertsEnabled = o.optBoolean("alerts", d.alertsEnabled),
             homeCurrency = o.optString("home", d.homeCurrency),
@@ -464,6 +557,11 @@ object Codec {
             privacyMask = o.optBoolean("privacyMask", d.privacyMask),
             appLockEnabled = o.optBoolean("appLockEnabled", d.appLockEnabled),
             hideAppContent = o.optBoolean("hideAppContent", d.hideAppContent),
+            quietHoursEnabled = o.optBoolean("quietHours", d.quietHoursEnabled),
+            quietStartMinutes = o.optInt("quietStart", d.quietStartMinutes)
+                .takeIf { it in 0 until 24 * 60 } ?: d.quietStartMinutes,
+            quietEndMinutes = o.optInt("quietEnd", d.quietEndMinutes)
+                .takeIf { it in 0 until 24 * 60 } ?: d.quietEndMinutes,
             chartStyle = decodeChartStyle(o.optJSONObject("chartStyle")),
             csvMapping = o.optJSONObject("csvMapping")?.let { m ->
                 val keys = m.keys()
@@ -617,7 +715,7 @@ object Codec {
         enumValues<E>().firstOrNull { it.name == name } ?: fallback
 
     /** Decodes old names and the descriptive names from the V2 spec to this build's kinds. */
-    private fun alertKind(name: String?): AlertKind? = when (name) {
+    internal fun alertKind(name: String?): AlertKind? = when (name) {
         "PRICE_ABOVE" -> AlertKind.ABOVE
         "PRICE_BELOW" -> AlertKind.BELOW
         "PCT_CHANGE_DAY" -> AlertKind.MOVE
@@ -630,6 +728,10 @@ object Codec {
         "PORTFOLIO_VALUE_ABOVE" -> AlertKind.PORTFOLIO_ABOVE
         "PORTFOLIO_VALUE_BELOW" -> AlertKind.PORTFOLIO_BELOW
         "PORTFOLIO_DAILY_MOVE" -> AlertKind.PORTFOLIO_MOVE
+        "TRAILING_STOP_PCT" -> AlertKind.TRAILING_STOP
+        "TRAILING_RISE_PCT" -> AlertKind.TRAILING_RISE
+        "GAIN_VS_COST" -> AlertKind.COST_GAIN
+        "LOSS_VS_COST" -> AlertKind.COST_LOSS
         else -> enumValues<AlertKind>().firstOrNull { it.name == name }
     }
 

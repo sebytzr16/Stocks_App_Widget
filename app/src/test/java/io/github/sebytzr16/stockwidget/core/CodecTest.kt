@@ -110,6 +110,37 @@ class CodecTest {
         assertTrue(settings.privacyMask)
         assertFalse(settings.appLockEnabled)
         assertFalse(settings.hideAppContent)
+        assertFalse(settings.quietHoursEnabled)
+        assertEquals(22 * 60, settings.quietStartMinutes)
+        assertEquals(7 * 60, settings.quietEndMinutes)
+    }
+
+    @Test
+    fun quietHoursSnoozeAndAlertHistoryRoundTripAndOlderFilesKeepDefaults() {
+        val legacy = Codec.decodeUser(
+            """{"v":1,"alerts":[{"id":1,"s":"AAPL","k":"ABOVE","v":100}],"settings":{"alerts":true}}""",
+        )
+        assertEquals(0L, legacy.alerts.single().snoozedUntil)
+        assertTrue(legacy.alertHistory.isEmpty())
+
+        val clamped = Codec.decodeUser("""{"settings":{"quietHours":true,"quietStart":9999,"quietEnd":-5}}""").settings
+        assertTrue(clamped.quietHoursEnabled)
+        assertEquals(22 * 60, clamped.quietStartMinutes)
+        assertEquals(7 * 60, clamped.quietEndMinutes)
+
+        val updated = user.copy(
+            alerts = user.alerts.map { it.copy(snoozedUntil = 1_800_000_000_000L) },
+            settings = user.settings.copy(
+                quietHoursEnabled = true,
+                quietStartMinutes = 23 * 60,
+                quietEndMinutes = 6 * 60 + 30,
+            ),
+            alertHistory = listOf(
+                AlertHistoryEntry(7, "AAPL", AlertKind.MOVE, 3.0, 1_700_000_000_000L, percent = 3.5),
+                AlertHistoryEntry(8, PORTFOLIO_SYMBOL, AlertKind.PORTFOLIO_ABOVE, 10_000.0, 1_700_000_000_000L, portfolioValue = 10_500.0),
+            ),
+        )
+        assertEquals(updated, Codec.decodeUser(Codec.encodeUser(updated)))
     }
 
     @Test
@@ -357,6 +388,18 @@ class CodecTest {
         // A missing interval keeps the default; an unknown one snaps to a choice in the UI.
         assertEquals(30, every("""{"settings":{}}"""))
         assertEquals(15, every("""{"settings":{"every":20}}"""))
+    }
+
+    @Test
+    fun wifiOnlyRefreshRoundTripsAndOlderFilesDefaultToOff() {
+        assertFalse(Codec.decodeUser("""{"items":[]}""").settings.wifiOnlyRefresh)
+        assertFalse(Codec.decodeUser("""{"settings":{"open":false}}""").settings.wifiOnlyRefresh)
+        for (enabled in listOf(false, true)) {
+            val settings = Settings(wifiOnlyRefresh = enabled, onlyWhenOpen = !enabled)
+            val decoded = Codec.decodeUser(Codec.encodeUser(UserData(settings = settings))).settings
+            assertEquals(enabled, decoded.wifiOnlyRefresh)
+            assertEquals(!enabled, decoded.onlyWhenOpen)
+        }
     }
 
     @Test

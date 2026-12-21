@@ -10,6 +10,8 @@ import android.os.Bundle
 import io.github.sebytzr16.stockwidget.core.widget.WidgetKind as ConfigWidgetKind
 import io.github.sebytzr16.stockwidget.repository
 import io.github.sebytzr16.stockwidget.work.RefreshWorker
+import io.github.sebytzr16.stockwidget.work.WidgetRefresh
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -55,7 +57,7 @@ abstract class StockWidget(private val kind: WidgetKind) : AppWidgetProvider() {
 
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == ACTION_REFRESH) {
-            RefreshWorker.refreshNow(context)
+            RefreshWorker.refreshNow(context, WidgetRefresh.MANUAL)
             return
         }
         if (intent.action == AppWidgetManager.ACTION_APPWIDGET_RESTORED) {
@@ -78,7 +80,9 @@ abstract class StockWidget(private val kind: WidgetKind) : AppWidgetProvider() {
             WidgetRenderer.render(context, manager, kind, it)
         }
         val market = context.repository.market.value
-        if (System.currentTimeMillis() - market.lastAttempt > STALE_AFTER) RefreshWorker.refreshNow(context)
+        if (System.currentTimeMillis() - market.lastAttempt > STALE_AFTER) {
+            RefreshWorker.refreshNow(context, WidgetRefresh.STALE)
+        }
     }
 
     override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, id: Int, options: Bundle) = background {
@@ -134,7 +138,13 @@ object WidgetUpdater {
         for (kind in WidgetKind.entries) {
             for (id in manager.getAppWidgetIds(ComponentName(context, kind.provider))) {
                 context.repository.adoptWidgetKind(id, kind.configKind)
-                runCatching { WidgetRenderer.render(context, manager, kind, id) }
+                try {
+                    WidgetRenderer.render(context, manager, kind, id)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // One broken widget should not prevent the others from updating.
+                }
             }
         }
     }

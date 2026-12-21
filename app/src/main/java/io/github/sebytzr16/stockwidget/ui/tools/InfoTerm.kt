@@ -1,5 +1,6 @@
 package io.github.sebytzr16.stockwidget.ui.tools
 
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.IconButton
@@ -26,7 +27,7 @@ import io.github.sebytzr16.stockwidget.ui.components.AppIcon
 fun InfoTerm(termId: String, modifier: Modifier = Modifier) {
     val term = Glossary.term(termId) ?: return
     var open by rememberSaveable(termId) { mutableStateOf(false) }
-    IconButton(onClick = { open = true }, modifier = modifier.size(36.dp)) {
+    IconButton(onClick = { open = true }, modifier = modifier.minimumInteractiveComponentSize().size(36.dp)) {
         AppIcon(
             R.drawable.ic_info,
             stringResource(R.string.glossary_info, stringResource(term.title)),

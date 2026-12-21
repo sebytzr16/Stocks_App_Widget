@@ -29,8 +29,16 @@ jobs:
       - uses: gradle/actions/setup-gradle@v5
 
       # The release build is unsigned here; it checks R8 and the release lint checks.
-      - name: Unit tests, lint, debug and release builds
-        run: ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug assembleRelease
+      - name: Unit tests, lint, coverage, debug and release builds
+        run: >
+          ./gradlew --no-daemon
+          testDebugUnitTest
+          lintDebug
+          lintRelease
+          ktlintCheck
+          jacocoTestReport
+          assembleDebug
+          assembleRelease
 
       - uses: actions/upload-artifact@v5
         if: always()

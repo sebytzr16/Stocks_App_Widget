@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.sebytzr16.stockwidget.R
 import io.github.sebytzr16.stockwidget.core.ChartRange
+import io.github.sebytzr16.stockwidget.core.Holding
 import io.github.sebytzr16.stockwidget.core.MarketData
 import io.github.sebytzr16.stockwidget.core.NewsItem
 import io.github.sebytzr16.stockwidget.core.PriceAlert
@@ -23,6 +24,7 @@ import io.github.sebytzr16.stockwidget.core.chart.CompareLine
 import io.github.sebytzr16.stockwidget.core.displaySymbol
 import io.github.sebytzr16.stockwidget.core.ledger.HoldingInput
 import io.github.sebytzr16.stockwidget.core.ledger.Ledger
+import io.github.sebytzr16.stockwidget.core.ledger.LedgerPosition
 import io.github.sebytzr16.stockwidget.core.ledger.ledgerPositions
 import io.github.sebytzr16.stockwidget.core.ledger.Transaction
 import io.github.sebytzr16.stockwidget.core.ledger.TransactionDraft
@@ -31,17 +33,23 @@ import io.github.sebytzr16.stockwidget.core.ledger.resolvedLedgerTransactions
 import io.github.sebytzr16.stockwidget.core.news.NewsFeed
 import io.github.sebytzr16.stockwidget.core.portfolio.PortfolioAnalytics
 import io.github.sebytzr16.stockwidget.core.portfolio.PortfolioHistory
+import io.github.sebytzr16.stockwidget.core.provider.ProviderError
+import io.github.sebytzr16.stockwidget.core.portfolio.PortfolioHistoryCache
+import io.github.sebytzr16.stockwidget.core.portfolio.PortfolioHistoryInputs
+import io.github.sebytzr16.stockwidget.core.portfolio.PortfolioHistoryKey
 import io.github.sebytzr16.stockwidget.core.provider.ProviderResult
 import io.github.sebytzr16.stockwidget.data.HoldingSaveResult
 import io.github.sebytzr16.stockwidget.data.RemovedStock
 import io.github.sebytzr16.stockwidget.data.Repository
 import io.github.sebytzr16.stockwidget.data.TransactionSave
 import io.github.sebytzr16.stockwidget.data.TransactionSaveResult
+import io.github.sebytzr16.stockwidget.data.message
 import io.github.sebytzr16.stockwidget.repository
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -52,19 +60,34 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
+import java.io.IOException
 import java.time.LocalDate
 
 data class ChartRequest(val symbol: String, val range: ChartRange = ChartRange.D1)
+
+/**
+ * What makes the detail chart reload for [request]: a one-day chart follows its quote's live
+ * series, while other ranges reload on a full refresh attempt rather than every live tick.
+ */
+internal fun chartRefreshKey(request: ChartRequest, market: MarketData): Any? =
+    if (request.range == ChartRange.D1) market.quotes[request.symbol]?.dayChart
+    else market.lastSuccess to market.lastAttempt
+
+/** Ledger symbols with an open position, long or short; closed positions are left out. */
+internal fun nonzeroLedgerPositionSymbols(positions: Map<String, LedgerPosition>): Set<String> =
+    positions.filterValues { it.quantity.signum() != 0 }.keys
+
+/** Legacy holding symbols with shares held, long or short; zero and invalid counts are left out. */
+internal fun holdingPositionSymbols(holdings: Map<String, Holding>): Set<String> =
+    holdings.filterValues { it.shares.isFinite() && it.shares != 0.0 }.keys
 
 data class DetailLoad<K, out T>(val request: K, val value: T)
 
@@ -105,31 +128,52 @@ sealed interface UiMessage {
     data class Text(@param:StringRes val res: Int, val arg: String? = null) : UiMessage
 }
 
-@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
-class AppViewModel(app: Application) : AndroidViewModel(app) {
+/** Emits the clock immediately and then every [intervalMs], in the caller's coroutine context. */
+internal fun tickerFlow(now: () -> Long, intervalMs: Long = 30_000L): Flow<Long> = flow {
+    while (true) {
+        emit(now())
+        delay(intervalMs)
+    }
+}
 
-    private val repo = app.repository
+@OptIn(ExperimentalCoroutinesApi::class)
+class AppViewModel internal constructor(
+    app: Application,
+    private val repo: Repository,
+    private val now: () -> Long = System::currentTimeMillis,
+    private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
+) : AndroidViewModel(app) {
+
+    constructor(app: Application) : this(app, app.repository)
 
     val user: StateFlow<UserData> = repo.user
     val market: StateFlow<MarketData> = repo.market
     val ledger: StateFlow<Ledger?> = repo.ledgerFlow
 
+    // Ledger positions only change when the ledger does; the Live loop reads this cached set on
+    // every tick instead of re-walking all transactions.
+    private val ledgerPositionSymbols: StateFlow<Set<String>> = repo.ledgerFlow
+        .map { ledger -> ledgerSymbols(ledger) }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, ledgerSymbols(repo.ledgerFlow.value))
+
+    private fun ledgerSymbols(ledger: Ledger?): Set<String> =
+        if (ledger == null) emptySet()
+        else nonzeroLedgerPositionSymbols(ledgerPositions(ledger.transactions))
+
     /** Read-only repository access for the portfolio-tool screens (history, events, ledger). */
     val data: Repository get() = repo
 
-    private val ticker = flow {
-        while (true) {
-            emit(System.currentTimeMillis())
-            delay(30_000)
-        }
-    }
+    private val portfolioHistoryCache = PortfolioHistoryCache()
 
-    val home: StateFlow<HomeUi> = combine(repo.user, repo.market, repo.refreshing, ticker) { u, m, refreshing, now ->
-        Ui.home(app, u, m, refreshing, now)
-    }.flowOn(Dispatchers.Default).stateIn(
+    private val ticker = tickerFlow(now)
+
+    val home: StateFlow<HomeUi> = combine(repo.user, repo.market, repo.refreshing, ticker) { u, m, refreshing, clock ->
+        Ui.home(app, u, m, refreshing, clock)
+    }.flowOn(computeDispatcher).stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(5_000),
-        Ui.home(app, repo.user.value, repo.market.value, false, System.currentTimeMillis()),
+        Ui.home(app, repo.user.value, repo.market.value, false, now()),
     )
 
     // ---- Detail -------------------------------------------------------------------------
@@ -159,6 +203,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         homeVisible = visible
     }
 
+    /** The portfolio screen is on screen; its holdings are part of the Live loop's visible set. */
+    fun setPortfolioVisible(visible: Boolean) {
+        portfolioVisible = visible
+    }
+
     /** The detail screen was closed; stop live-refreshing its symbol unless home still shows it. */
     fun clearDetail(symbol: String) {
         if (detailSymbol == symbol) detailSymbol = null
@@ -166,23 +215,56 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The quotes on screen right now, read fresh each tick so list edits are picked up. */
     private fun visibleSymbols(): Set<String> {
-        val listed = if (homeVisible) repo.user.value.activeWatchItems().map { it.symbol } else emptyList()
-        return (listed + listOfNotNull(detailSymbol)).toSet()
+        val user = repo.user.value
+        val symbols = linkedSetOf<String>()
+        if (homeVisible) {
+            user.activeWatchItems().forEach { symbols += it.symbol }
+            // The indices strip shows the user's chosen indices, watched or not.
+            user.settings.indices.forEach { symbols += it }
+        }
+        if (homeVisible || portfolioVisible) {
+            // The home portfolio card and the portfolio screen total both value every holding,
+            // including short positions.
+            symbols += holdingPositionSymbols(user.holdings)
+            symbols += ledgerPositionSymbols.value
+        }
+        detailSymbol?.let { symbols += it }
+        return symbols
     }
 
-    val detail: StateFlow<DetailUi?> = combine(selected, repo.user, repo.market, ticker) { s, u, m, now ->
-        s?.let { Ui.detail(app, it, u, m, now) }
-    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    val detail: StateFlow<DetailUi?> = combine(selected, repo.user, repo.market, ticker) { s, u, m, clock ->
+        s?.let { Ui.detail(app, it, u, m, clock) }
+    }.flowOn(computeDispatcher).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    private var chartKey: ChartRequest? = null
+    private var chartKey: Pair<ChartRequest, Int>? = null
+    private val chartRetry = MutableStateFlow(0)
+    private val newsRetry = MutableStateFlow(0)
+
+    /** Retries the chart load for the current symbol and range even when the selection is unchanged. */
+    fun retryChart() {
+        chartRetry.value++
+    }
+
+    /** Retries the detail news load for the current symbol. */
+    fun retryNews() {
+        newsRetry.value++
+    }
+
+    private data class ChartInput(
+        val request: ChartRequest,
+        val refreshKey: Any?,
+        val retry: Int,
+    )
 
     val chart: StateFlow<DetailLoad<ChartRequest, ChartLoad>?> =
-        combine(selection.filterNotNull(), repo.market) { request, market ->
-            val quote = market.quotes[request.symbol]
-            Triple(request, quote?.fetchedAt, quote?.dayChart.takeIf { request.range == ChartRange.D1 })
-        }.distinctUntilChanged().transformLatest { (request) ->
-            if (chartKey != request) {
-                chartKey = request
+        combine(selection.filterNotNull(), repo.market, chartRetry) { request, market, retry ->
+            ChartInput(request, chartRefreshKey(request, market), retry)
+        }.distinctUntilChanged().transformLatest { input ->
+            val request = input.request
+            val key = request to input.retry
+            val fresh = input.retry != 0 && chartKey?.second != input.retry
+            if (chartKey != key) {
+                chartKey = key
                 emit(DetailLoad(request, ChartLoad.Loading))
             }
             val (symbol, range) = request
@@ -190,7 +272,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 selectionRefresh?.takeIf { it.first == symbol }?.second?.join()
             }
             val load = try {
-                repo.range(symbol, range)?.let { ChartLoad.Ready(it) } ?: ChartLoad.Empty
+                repo.range(symbol, range, fresh)?.let { ChartLoad.Ready(it) } ?: ChartLoad.Empty
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -199,18 +281,44 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             emit(DetailLoad(request, load))
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    val news: StateFlow<DetailLoad<String, NewsLoad>?> = selected.filterNotNull().transformLatest { symbol ->
-        emit(DetailLoad(symbol, NewsLoad.Loading))
-        val load = try {
-            NewsLoad.Ready(repo.news(symbol))
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            // A failed refresh must not blank the screen while yesterday's headlines are cached.
-            repo.cachedNews(symbol).takeIf { it.isNotEmpty() }?.let { NewsLoad.Ready(it) } ?: NewsLoad.Failed
+    private var lastNewsRetry = 0
+    val news: StateFlow<DetailLoad<String, NewsLoad>?> =
+        combine(selected.filterNotNull(), newsRetry) { symbol, retry -> symbol to retry }.transformLatest { (symbol, retry) ->
+            val fresh = retry != lastNewsRetry
+            lastNewsRetry = retry
+            emit(DetailLoad(symbol, NewsLoad.Loading))
+            val load = try {
+                NewsLoad.Ready(repo.news(symbol, fresh = fresh))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // A failed refresh must not blank the screen while yesterday's headlines are cached.
+                repo.cachedNews(symbol).takeIf { it.isNotEmpty() }?.let { NewsLoad.Ready(it) } ?: NewsLoad.Failed
+            }
+            emit(DetailLoad(symbol, load))
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    private val _detailRefreshing = MutableStateFlow(false)
+    val detailRefreshing: StateFlow<Boolean> = _detailRefreshing.asStateFlow()
+
+    /** Pull-to-refresh on the detail screen: reload the quote, chart and news for [symbol]. */
+    fun refreshDetail(symbol: String) {
+        if (_detailRefreshing.value) return
+        _detailRefreshing.value = true
+        retryNews()
+        viewModelScope.launch {
+            try {
+                repo.refresh(force = true, only = setOf(symbol))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // The failure is reflected in the quote and chart states; the pull indicator just stops.
+            } finally {
+                if (selection.value?.symbol == symbol) retryChart()
+                _detailRefreshing.value = false
+            }
         }
-        emit(DetailLoad(symbol, load))
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    }
 
     // ---- Personal news feed -------------------------------------------------------------
 
@@ -222,8 +330,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var foreground = false
     private var liveJob: Job? = null
 
-    /** What the Live loop may refresh: the active list while home is shown, plus the open detail. */
+    /** What the Live loop may refresh: the active list and holdings while home or the portfolio is shown, plus the open detail. */
     private var homeVisible = false
+    private var portfolioVisible = false
     private var detailSymbol: String? = null
 
     /**
@@ -346,13 +455,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     val query = MutableStateFlow("")
     private var lastResults: List<SearchResult> = emptyList()
+    private val searchRetry = MutableStateFlow(0)
 
-    val search: StateFlow<SearchUi> = query.debounce(250).map { it.trim() }.distinctUntilChanged().transformLatest { q ->
+    /** Re-runs the current search even when the query text did not change. */
+    fun retrySearch() {
+        searchRetry.value++
+    }
+
+    private var lastSearchRetry = 0
+    val search: StateFlow<SearchUi> = combine(query, searchRetry) { text, retry ->
+        text.trim() to retry
+    }.distinctUntilChanged().transformLatest { (q, retry) ->
+        val immediate = retry != lastSearchRetry
+        lastSearchRetry = retry
         if (q.isEmpty()) {
             lastResults = emptyList()
             emit(SearchUi())
             return@transformLatest
         }
+        if (!immediate) delay(250)
         emit(SearchUi(q, loading = true, results = lastResults))
         emit(
             try {
@@ -401,9 +522,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun refresh() {
         viewModelScope.launch {
-            val r = repo.refresh(force = true)
-            r.failureMessage()?.let { _messages.send(UiMessage.Text(R.string.msg_refresh_failed, it)) }
-            repo.refreshMovers(force = true)
+            try {
+                val r = repo.refresh(force = true)
+                r.failureMessage()?.let { _messages.send(UiMessage.Text(R.string.msg_refresh_failed, it)) }
+                repo.refreshMovers(force = true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: IOException) {
+                _messages.send(UiMessage.Text(R.string.msg_refresh_failed, ProviderError.Network.message()))
+            } catch (_: Exception) {
+                _messages.send(UiMessage.Text(R.string.msg_refresh_failed, ProviderError.Unavailable.message()))
+            }
         }
     }
 
@@ -442,7 +571,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         liveJob = viewModelScope.launch {
             while (true) {
                 delay(RefreshSchedule.LIVE_INTERVAL_MS)
-                if (!repo.shouldRefreshInBackground(System.currentTimeMillis())) continue
+                if (!repo.shouldRefreshInBackground(now())) continue
                 val symbols = visibleSymbols()
                 if (symbols.isNotEmpty()) repo.refreshVisible(symbols)
             }
@@ -574,6 +703,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         repo.deleteAlert(id)
     }
 
+    fun clearAlertHistory() {
+        repo.clearAlertHistory()
+    }
+
+    /** Suppresses notifications for one alert until [until] (epoch millis); 0 clears the snooze. */
+    fun snoozeAlert(id: Long, until: Long) {
+        repo.snoozeAlert(id, until)
+    }
+
     fun setNote(symbol: String, note: String) {
         repo.setNote(symbol, note)
     }
@@ -590,13 +728,35 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun ledger(): Ledger? = repo.ledgerSnapshot()
 
     /**
-     * Rebuilds the dashboard history from the cached daily charts. Partial fetches leave the
-     * affected holdings unpriced. A failed batch is surfaced to the history screen.
+     * Rebuilds the dashboard history from cached historical inputs and the current live quotes
+     * and FX rates, so today's endpoint and performance never freeze for the rest of the day.
+     * Partial fetches leave the affected holdings unpriced. A failed batch is surfaced.
      */
     suspend fun portfolioHistory(range: ChartRange): PortfolioHistory? {
         val ledger = repo.ledgerSnapshot()?.takeUnless { it.isReadOnly } ?: return null
-        val active = resolvedLedgerTransactions(ledger.transactions)
         val today = LocalDate.now(java.time.ZoneOffset.UTC)
+        val home = repo.settings.homeCurrency
+        val key = PortfolioHistoryKey(range, ledger, home, today)
+        val cached = portfolioHistoryCache.get(key)
+        val inputs = if (cached != null) {
+            cached.value
+        } else {
+            buildPortfolioHistoryInputs(ledger, range, home, today).also { portfolioHistoryCache.put(key, it) }
+        }
+        if (inputs == null) return null
+        val market = repo.market.value
+        return kotlinx.coroutines.withContext(Dispatchers.Default) {
+            inputs.rebuild(ledger.transactions, market.quotes, home, today, market.fx)
+        }
+    }
+
+    private suspend fun buildPortfolioHistoryInputs(
+        ledger: Ledger,
+        range: ChartRange,
+        home: String,
+        today: LocalDate,
+    ): PortfolioHistoryInputs? {
+        val active = resolvedLedgerTransactions(ledger.transactions)
         val dated = active.map { PortfolioAnalytics.utcDate(it.tradeTime) to it }.filter { it.first <= today }
         val inception = dated.minOfOrNull { it.first } ?: return null
         val startsWithAdjustment = dated.any { (date, trade) ->
@@ -619,22 +779,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val series = repo.portfolioDailySeries(symbols.associateWith { starts.getValue(it) }, today)
         val chartCurrency = series.mapValues { it.value.currency }
         val market = repo.market.value
-        val home = repo.settings.homeCurrency
         val currencies = chartCurrency.values + dated.mapNotNull { market.quotes[it.second.symbol]?.currency } +
             dated.map { it.second.currency }
         val fx = repo.portfolioHistoryFx(currencies, home, inception, today)
-        return kotlinx.coroutines.withContext(Dispatchers.Default) {
-            PortfolioAnalytics.history(
-                ledger.transactions, series.mapValues { it.value.points }, market.quotes, fx, home, from, today,
-                maxPoints = 0,
-                chartCurrency = chartCurrency,
-                chartSplits = series.mapValues { it.value.splits },
-                provisionalLastBars = series.mapNotNull { (symbol, chart) ->
-                    chart.provisionalLastBarAt?.let { symbol to it }
-                }.toMap(),
-                liveFx = market.fx,
-            )
-        }
+        return PortfolioHistoryInputs(
+            from = from,
+            requestedSymbols = symbols,
+            requestedCurrencies = currencies.distinct(),
+            closes = series.mapValues { it.value.points },
+            fx = fx,
+            chartCurrency = chartCurrency,
+            chartSplits = series.mapValues { it.value.splits },
+            provisionalLastBars = series.mapNotNull { (symbol, chart) ->
+                chart.provisionalLastBarAt?.let { symbol to it }
+            }.toMap(),
+        )
     }
 
     fun message(@StringRes res: Int, arg: String? = null) {

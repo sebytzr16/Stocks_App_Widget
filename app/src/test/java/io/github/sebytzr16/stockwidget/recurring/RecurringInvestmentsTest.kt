@@ -7,10 +7,12 @@ import io.github.sebytzr16.stockwidget.core.ledger.HolidayPolicy
 import io.github.sebytzr16.stockwidget.core.ledger.Ledger
 import io.github.sebytzr16.stockwidget.core.ledger.LedgerCodec
 import io.github.sebytzr16.stockwidget.core.ledger.LedgerEdit
+import io.github.sebytzr16.stockwidget.core.ledger.OccurrenceKey
 import io.github.sebytzr16.stockwidget.core.ledger.OccurrenceState
 import io.github.sebytzr16.stockwidget.core.ledger.RecordingMode
 import io.github.sebytzr16.stockwidget.core.ledger.RecurringMarket
 import io.github.sebytzr16.stockwidget.core.ledger.RecurringPlan
+import io.github.sebytzr16.stockwidget.core.ledger.Transaction
 import io.github.sebytzr16.stockwidget.core.ledger.TransactionDraft
 import io.github.sebytzr16.stockwidget.core.ledger.TransactionSource
 import io.github.sebytzr16.stockwidget.core.ledger.TransactionStatus
@@ -19,6 +21,7 @@ import io.github.sebytzr16.stockwidget.core.ledger.editTransaction
 import io.github.sebytzr16.stockwidget.core.ledger.ledgerPositions
 import io.github.sebytzr16.stockwidget.core.recurring.DAILY_CLOSE_NOTE
 import io.github.sebytzr16.stockwidget.core.recurring.EstimateHistory
+import io.github.sebytzr16.stockwidget.core.recurring.calendar
 import io.github.sebytzr16.stockwidget.core.recurring.confirmOccurrence
 import io.github.sebytzr16.stockwidget.core.recurring.correctOccurrence
 import io.github.sebytzr16.stockwidget.core.recurring.deleteRecurringTransaction
@@ -40,6 +43,7 @@ import org.junit.Test
 import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZoneOffset
@@ -366,6 +370,24 @@ class RecurringInvestmentsTest {
         assertTrue(RecurringMarket("NYSE", "EQUITY", "USD", us.zone).hasTradingCurrency())
     }
 
+    @Test fun staleEditCannotRecreateARemovedPlan() {
+        val removed = Ledger()
+        val edited = plan.copy(paused = !plan.paused)
+        assertEquals(removed, removed.updateRecurringPlan(edited, plan, 1L) { error("unexpected revision") })
+        assertEquals(listOf(edited), removed.updateRecurringPlan(edited, null, 1L) { "unused" }.plans)
+    }
+
+    @Test fun savingAnUnchangedPlanWithEquivalentAmountScaleKeepsTheSameRevision() {
+        val scaled = plan.copy(amountCash = BigDecimal("100.00"), estimatedFees = BigDecimal("0.00"))
+        val ledger = Ledger(plans = listOf(scaled))
+        val editTime = at(start.plusDays(1), LocalTime.NOON)
+        val saved = ledger.updateRecurringPlan(
+            plan.copy(amountCash = BigDecimal("100"), estimatedFees = BigDecimal.ZERO), scaled, editTime,
+        ) { "unused" }
+        assertEquals(ledger, saved)
+        assertEquals(listOf(scaled), saved.plans)
+    }
+
     @Test fun metadataEditsKeepThePlanIdAndScheduleEditsArchiveIt() {
         val ledger = Ledger(plans = listOf(plan))
         val editTime = at(start.plusDays(1), LocalTime.NOON)
@@ -407,6 +429,54 @@ class RecurringInvestmentsTest {
         assertEquals(1, stored.transactions.size)
         val resumed = Ledger(plans = listOf(plan.copy(resumeAt = 1)))
         assertNull(resumed.recordRecurringRun(plan, listOf(due to row), at(start, clock)))
+    }
+
+    @Test fun customDailyHolidayShiftsCollapseToASingleMondayPurchase() {
+        val saturday = LocalDate.parse("2025-04-19")
+        val monday = LocalDate.parse("2025-04-21")
+        val custom = plan.copy(
+            startDate = saturday, cadence = Cadence.Custom(1), zone = us.zone, holidayPolicy = HolidayPolicy.NEXT,
+        )
+        val shifted = occurrences(custom, saturday, monday, us)
+        assertEquals(1, shifted.size)
+        assertEquals(monday, shifted.single().sessionDate)
+        assertEquals("${custom.id}@2025-04-21T10:00", shifted.single().key.id)
+
+        val weekly = plan.copy(startDate = LocalDate.parse("2025-04-11"), cadence = Cadence.Weekly, zone = us.zone)
+        val next = occurrences(weekly, weekly.startDate, weekly.startDate.plusWeeks(2), us)
+        assertEquals(listOf(11, 21, 25), next.map { it.sessionDate.dayOfMonth })
+    }
+
+    @Test fun savedOccurrenceKeysAreNotRemappedOnDecode() {
+        val weekly = plan.copy(
+            startDate = LocalDate.parse("2025-04-18"), cadence = Cadence.Weekly, zone = us.zone,
+            holidayPolicy = HolidayPolicy.NEXT,
+        )
+        val key = OccurrenceKey(weekly.id, LocalDateTime.parse("2025-04-21T10:00"))
+        val transaction = Transaction(
+            id = "tx", symbol = weekly.symbol, type = TransactionType.BUY, tradeTime = at(key.scheduledLocalDateTime.toLocalDate(), clock),
+            quantity = BigDecimal.ONE, unitPrice = BigDecimal.TEN, currency = "USD", occurrenceId = key.id,
+        )
+        val ledger = Ledger(
+            transactions = listOf(transaction), plans = listOf(weekly),
+            occurrences = listOf(OccurrenceState(key, TransactionStatus.CONFIRMED, transaction.id)),
+        )
+        val decoded = LedgerCodec.decode(LedgerCodec.encode(ledger))
+        assertEquals(key, decoded.occurrences.single().key)
+        assertEquals(key.id, decoded.transactions.single().occurrenceId)
+        assertEquals(ledger, decoded)
+    }
+
+    @Test fun runIsStaleWhenPlanChangesDuringFetchButAcceptsResolvedMarket() {
+        val due = occurrences(plan, start, start, null).single()
+        val row = estimateTransaction(plan, due, EstimateHistory("USD", listOf(PricePoint(due.expectedAt, 20.0))), due.session.end)
+        val market = RecurringMarket("CCC", "CRYPTOCURRENCY", "USD", ZoneOffset.UTC)
+        val ledger = Ledger(plans = listOf(plan))
+        assertNull(ledger.recordRecurringRun(plan.copy(amountCash = BigDecimal("200"), market = market), listOf(due to row), at(start, clock)))
+        assertNull(ledger.recordRecurringRun(plan.copy(estimatedFees = BigDecimal("1"), market = market), listOf(due to row), at(start, clock)))
+        val stored = requireNotNull(ledger.recordRecurringRun(plan.copy(market = market), listOf(due to row), at(start, clock)))
+        assertEquals(market, stored.plans.single().market)
+        assertEquals(1, stored.transactions.size)
     }
 
     private fun at(date: LocalDate, time: LocalTime) = date.atTime(time).toInstant(ZoneOffset.UTC).toEpochMilli()

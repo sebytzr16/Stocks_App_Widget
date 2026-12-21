@@ -83,7 +83,7 @@ fun NewsStoryCard(item: NewsItem, onOpen: () -> Unit, modifier: Modifier = Modif
     val source = if (item.sourceName.isBlank()) stringResource(R.string.news_source_unknown) else item.sourceName
     Row(
         modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onOpen)
-            .padding(horizontal = 20.dp, vertical = 12.dp),
+            .padding(horizontal = 20.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Column(Modifier.weight(1f)) {

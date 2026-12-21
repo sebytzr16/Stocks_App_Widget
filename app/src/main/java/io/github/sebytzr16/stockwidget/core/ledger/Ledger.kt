@@ -36,6 +36,8 @@ data class Transaction(
      * too. Null for every ordinary row and for older files.
      */
     val linkedId: String? = null,
+    /** Home currency that [fxRate] was recorded against; blank on legacy rows. */
+    val fxCurrency: String = "",
 )
 
 sealed interface Cadence {
@@ -114,6 +116,19 @@ data class Ledger(
         const val CURRENT_VERSION = 1
     }
 }
+
+/** Limits for new amounts and strict backup imports. Local legacy rows retain their exact values. */
+internal fun BigDecimal.isLedgerAmount(): Boolean = precision() <= 128 && scale() in -128..128
+
+internal fun Transaction.hasSafeLedgerAmounts(): Boolean =
+    listOf(quantity, unitPrice, fxRate).all { it == null || it.isLedgerAmount() } && fees.isLedgerAmount()
+
+internal fun RecurringPlan.hasSafeLedgerAmounts(): Boolean =
+    listOf(amountCash, shares).all { it == null || it.isLedgerAmount() } && estimatedFees.isLedgerAmount()
+
+internal fun Ledger.hasSafeLedgerAmounts(previous: Ledger?): Boolean =
+    transactions.all { it.hasSafeLedgerAmounts() || previous?.transactions?.contains(it) == true } &&
+        plans.all { it.hasSafeLedgerAmounts() || previous?.plans?.contains(it) == true }
 
 data class RawLedgerRow(val index: Int, val json: String)
 

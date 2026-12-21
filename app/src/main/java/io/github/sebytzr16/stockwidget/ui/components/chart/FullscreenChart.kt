@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.IconButton
@@ -55,6 +56,7 @@ import io.github.sebytzr16.stockwidget.core.chart.CompareLine
 import io.github.sebytzr16.stockwidget.core.chart.chartBars
 import io.github.sebytzr16.stockwidget.ui.ChartLoad
 import io.github.sebytzr16.stockwidget.ui.components.AppIcon
+import io.github.sebytzr16.stockwidget.ui.components.SkeletonBlock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -85,6 +87,7 @@ fun FullscreenChart(
     alertActions: ChartAlertActions,
     rangeChips: (@Composable () -> Unit)? = null,
     alertEditor: (@Composable () -> Unit)? = null,
+    onRetry: () -> Unit,
 ) {
     val canLoad = loadCandles != null
     var interval by rememberSaveable(symbol) {
@@ -139,6 +142,7 @@ fun FullscreenChart(
                 key(symbol, active, range.takeIf { active == null }) {
                     TradingChart(
                         inline = chart,
+                        onRetry = onRetry,
                         symbol = symbol,
                         quote = quote,
                         range = range,
@@ -192,6 +196,7 @@ private fun CandleInterval.labelResource(): Int = when (this) {
 @Composable
 private fun TradingChart(
     inline: ChartLoad,
+    onRetry: () -> Unit,
     symbol: String,
     quote: Quote?,
     range: ChartRange,
@@ -230,7 +235,8 @@ private fun TradingChart(
     // Set once a page fails, so a bad range is not requested again on every overscroll.
     var pagingFailed by remember(intervalKey) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(interval) {
+    var candleRetry by remember { mutableIntStateOf(0) }
+    LaunchedEffect(interval, candleRetry) {
         if (interval == null || loadCandles == null) return@LaunchedEffect
         trading = ChartLoad.Loading
         val loaded = fetchCandles(loadCandles, interval, interval.ranges.first())
@@ -342,9 +348,20 @@ private fun TradingChart(
                         window, scrubMode, { update -> viewport = update(viewport?.zoom(1.0, 0.0, count) ?: window) }, onEarlier,
                     ),
                 )
-                ChartLoad.Loading -> CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.5.dp)
-                ChartLoad.Failed, ChartLoad.Empty -> Text(
-                    stringResource(if (chart == ChartLoad.Failed) R.string.chart_failed else R.string.chart_empty),
+                ChartLoad.Loading -> SkeletonBlock(Modifier.fillMaxSize().padding(12.dp), RoundedCornerShape(16.dp))
+                ChartLoad.Failed -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        stringResource(R.string.chart_failed),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                    TextButton(onClick = {
+                        if (interval == null) onRetry() else candleRetry++
+                    }) { Text(stringResource(R.string.retry)) }
+                }
+                ChartLoad.Empty -> Text(
+                    stringResource(R.string.chart_empty),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,

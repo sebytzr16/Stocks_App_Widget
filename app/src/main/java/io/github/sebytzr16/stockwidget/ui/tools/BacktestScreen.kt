@@ -186,7 +186,7 @@ fun BacktestScreen(vm: AppViewModel, onBack: () -> Unit) {
                             Modifier.fillMaxWidth().clickable {
                                 symbol = candidate
                                 picker = false
-                            }.padding(vertical = 14.dp),
+                            }.padding(vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {

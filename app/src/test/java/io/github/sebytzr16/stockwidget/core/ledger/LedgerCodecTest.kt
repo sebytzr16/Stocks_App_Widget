@@ -1,9 +1,13 @@
 package io.github.sebytzr16.stockwidget.core.ledger
 
+import org.json.JSONException
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -59,6 +63,92 @@ class LedgerCodecTest {
         assertNull(LedgerCodec.decode(json.toString()).transactions.single().brokerRef)
         json.getJSONArray("transactions").getJSONObject(0).put("brokerRef", "EX-42")
         assertEquals("EX-42", LedgerCodec.decode(json.toString()).transactions.single().brokerRef)
+    }
+
+    @Test
+    fun strictRestoreTreatsUnknownPlanEnumsAsPreservedRows() {
+        val plan = RecurringPlan(
+            "plan-1", "ABC", Cadence.Monthly, LocalDate.parse("2026-01-01"), null,
+            ZoneId.of("UTC"), LocalTime.parse("09:30"), amountCash = BigDecimal("10"),
+            fundingCurrency = "USD", fractionalScale = 2, holidayPolicy = HolidayPolicy.NEXT,
+        )
+        val encoded = LedgerCodec.encode(Ledger(plans = listOf(plan, plan.copy(id = "plan-2"))))
+        val json = JSONObject(encoded)
+        json.getJSONArray("plans").getJSONObject(0).put("mode", "FUTURE_MODE")
+        json.getJSONArray("plans").getJSONObject(1).put("holidayPolicy", "FUTURE_POLICY")
+        val text = json.toString()
+        val decoded = LedgerCodec.decode(text, BoundedJson(text).read().root, strictRows = true)
+        assertTrue(decoded.plans.isEmpty())
+        assertEquals(2, decoded.rawRows.plans.size)
+        assertTrue(decoded.rawRows.plans[0].json.contains("FUTURE_MODE"))
+        assertTrue(decoded.rawRows.plans[1].json.contains("FUTURE_POLICY"))
+    }
+
+    @Test
+    fun fxCurrencyRoundTripsAndOldRowsDefaultToBlank() {
+        val stamped = purchase.copy(fxCurrency = "CAD")
+        val decoded = LedgerCodec.decode(LedgerCodec.encode(Ledger(listOf(stamped))))
+        assertEquals("CAD", decoded.transactions.single().fxCurrency)
+        assertEquals(stamped, decoded.transactions.single())
+        val json = JSONObject(LedgerCodec.encode(Ledger(listOf(stamped))))
+        json.getJSONArray("transactions").getJSONObject(0).remove("fxCurrency")
+        assertEquals("", LedgerCodec.decode(json.toString()).transactions.single().fxCurrency)
+    }
+
+    @Test
+    fun legacyOutOfRangeAmountsRemainExact() {
+        val huge = purchase.copy(
+            quantity = "9".repeat(150).toBigDecimal(),
+            unitPrice = ("0." + "0".repeat(130) + "1").toBigDecimal(),
+        )
+        val encoded = LedgerCodec.encode(Ledger(listOf(huge)))
+        val decoded = LedgerCodec.decode(encoded)
+        val restored = decoded.transactions.single()
+        assertEquals(huge, restored)
+        assertEquals(decoded, LedgerCodec.decode(LedgerCodec.encode(decoded)))
+        assertTrue(decoded.rawRows.transactions.isEmpty())
+        assertThrows(JSONException::class.java) {
+            LedgerCodec.decode(encoded, BoundedJson(encoded).read().root, strictRows = true)
+        }
+        val extreme = purchase.copy(quantity = "1E+400".toBigDecimal())
+        val extremeDecoded = LedgerCodec.decode(LedgerCodec.encode(Ledger(listOf(extreme))))
+        assertEquals(extreme, extremeDecoded.transactions.single())
+        val plan = RecurringPlan(
+            "plan-1", "ABC", Cadence.Monthly, LocalDate.parse("2026-01-01"), null,
+            ZoneId.of("UTC"), LocalTime.parse("09:30"),
+            amountCash = ("1" + "0".repeat(129)).toBigDecimal(),
+            fundingCurrency = "USD", fractionalScale = 2, holidayPolicy = HolidayPolicy.NEXT,
+        )
+        val planDecoded = LedgerCodec.decode(LedgerCodec.encode(Ledger(plans = listOf(plan)))).plans.single()
+        assertEquals(plan.amountCash, planDecoded.amountCash)
+    }
+
+    @Test
+    fun corruptPlanFieldsNeverEscapeAsRuntimeExceptions() {
+        val plan = RecurringPlan(
+            "plan-1", "ABC", Cadence.Monthly, LocalDate.parse("2026-01-01"), null,
+            ZoneId.of("UTC"), LocalTime.parse("09:30"), amountCash = BigDecimal("10"),
+            fundingCurrency = "USD", fractionalScale = 2, holidayPolicy = HolidayPolicy.NEXT,
+        )
+        fun encodedWith(field: String, value: Any): String {
+            val json = JSONObject(LedgerCodec.encode(Ledger(plans = listOf(plan))))
+            json.getJSONArray("plans").getJSONObject(0).put(field, value)
+            return json.toString()
+        }
+        val corrupt = listOf(
+            encodedWith("zone", "Mars/Olympus_Mons"),
+            encodedWith("startDate", "2026-02-30"),
+            encodedWith("expectedTime", "25:99"),
+            encodedWith("amountCash", "not-a-number"),
+        )
+        for (text in corrupt) {
+            val decoded = LedgerCodec.decode(text)
+            assertTrue(decoded.plans.isEmpty())
+            assertEquals(1, decoded.rawRows.plans.size)
+            assertThrows(JSONException::class.java) {
+                LedgerCodec.decode(text, BoundedJson(text).read().root, strictRows = true)
+            }
+        }
     }
 
     @Test

@@ -1,7 +1,7 @@
 package io.github.sebytzr16.stockwidget.ui.home
 
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -39,6 +39,7 @@ import io.github.sebytzr16.stockwidget.ui.components.AutoTicker
 import io.github.sebytzr16.stockwidget.ui.components.MoversTickerHeight
 import io.github.sebytzr16.stockwidget.ui.components.trendColor
 import io.github.sebytzr16.stockwidget.ui.theme.LocalPalette
+import io.github.sebytzr16.stockwidget.ui.theme.blackCardBorder
 
 /**
  * The slim movers strip under the watchlist. It keeps a stable height (growing only with the font
@@ -53,6 +54,7 @@ fun MoversStrip(
     speed: IndexTickerSpeed,
     onOpen: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onChoose: () -> Unit,
 ) {
     if (!enabled || movers.isEmpty()) return
     var index by rememberSaveable(movers.map { it.key }) { mutableStateOf(0) }
@@ -65,6 +67,7 @@ fun MoversStrip(
                 label = label(current),
                 canCycle = movers.size > 1,
                 onCycle = { index = (index + 1) % movers.size },
+                onChoose = onChoose,
                 onInfo = { info = true },
             )
             AutoTicker(
@@ -93,7 +96,7 @@ private fun label(movers: MoversUi): String =
     listOfNotNull(movers.categoryLabel, movers.universeLabel, movers.updated).joinToString(" · ")
 
 @Composable
-private fun MoversHeader(label: String, canCycle: Boolean, onCycle: () -> Unit, onInfo: () -> Unit) {
+private fun MoversHeader(label: String, canCycle: Boolean, onCycle: () -> Unit, onChoose: () -> Unit, onInfo: () -> Unit) {
     val next = stringResource(R.string.movers_next_category)
     val heading = if (label.isEmpty()) stringResource(R.string.movers_title) else label
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
@@ -112,7 +115,12 @@ private fun MoversHeader(label: String, canCycle: Boolean, onCycle: () -> Unit, 
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        IconButton(onClick = onInfo, modifier = Modifier.size(24.dp)) {
+        // Keep the strip slim and leave room for independent expanded touch targets.
+        val action = Modifier.size(48.dp, 24.dp).minimumInteractiveComponentSize()
+        IconButton(onClick = onChoose, modifier = action) {
+            AppIcon(R.drawable.ic_arrow_down, stringResource(R.string.movers_categories), Modifier.size(17.dp), tint = LocalPalette.current.text3)
+        }
+        IconButton(onClick = onInfo, modifier = action) {
             AppIcon(R.drawable.ic_info, stringResource(R.string.movers_disclaimer), Modifier.size(13.dp), tint = LocalPalette.current.text3)
         }
     }
@@ -127,6 +135,7 @@ private fun MoverChip(item: MoverItemUi) {
     }
     val tint = item.up?.let { trendColor(it) } ?: MaterialTheme.colorScheme.onSurfaceVariant
     Surface(
+        border = blackCardBorder(),
         shape = RoundedCornerShape(10.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHighest,
         modifier = Modifier.padding(vertical = 3.dp).fillMaxHeight(),

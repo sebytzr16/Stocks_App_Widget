@@ -48,6 +48,7 @@ import io.github.sebytzr16.stockwidget.R
 import io.github.sebytzr16.stockwidget.core.displaySymbol
 import io.github.sebytzr16.stockwidget.repository
 import io.github.sebytzr16.stockwidget.ui.components.AppIcon
+import io.github.sebytzr16.stockwidget.ui.detail.AlertHistoryScreen
 import io.github.sebytzr16.stockwidget.ui.detail.DetailScreen
 import io.github.sebytzr16.stockwidget.ui.home.HomeScreen
 import io.github.sebytzr16.stockwidget.ui.news.FeedScreen
@@ -85,6 +86,7 @@ object Routes {
     const val LICENSES = "licenses"
     const val HEATMAP = "heatmap"
     const val SCREENER = "screener"
+    const val ALERT_HISTORY = "alert_history"
     private const val DETAIL = "detail:"
     private const val TRANSACTIONS_SYMBOL = "transactions:"
 
@@ -106,9 +108,6 @@ object Routes {
 
     fun transactionsSymbolOf(route: String): String? =
         if (route.startsWith(TRANSACTIONS_SYMBOL)) route.removePrefix(TRANSACTIONS_SYMBOL) else null
-
-    fun isTransactions(route: String): Boolean =
-        route == TRANSACTIONS || transactionsSymbolOf(route) != null
 }
 
 private val stackSaver = listSaver<SnapshotStateList<String>, String>(
@@ -255,6 +254,7 @@ fun AppRoot(
                 Routes.CONVERTER -> ConverterScreen(vm, onBack = ::pop)
                 Routes.HEATMAP -> HeatmapScreen(vm, onOpen = ::open, onBack = ::pop)
                 Routes.SCREENER -> ScreenerScreen(vm, onBack = ::pop, onOpen = ::open)
+                Routes.ALERT_HISTORY -> AlertHistoryScreen(vm, onBack = ::pop)
                 else -> {
                     val transactionsSymbol = Routes.transactionsSymbolOf(route)
                     if (transactionsSymbol != null) {
@@ -267,6 +267,7 @@ fun AppRoot(
                                 showBack = !wide,
                                 onBack = ::pop,
                                 onTransactions = { symbol -> push(Routes.transactions(symbol)) },
+                                onAlertHistory = { push(Routes.ALERT_HISTORY) },
                             )
                         }
                     }

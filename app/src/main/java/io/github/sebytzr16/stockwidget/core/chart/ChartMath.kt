@@ -168,6 +168,27 @@ object ChartMath {
         return buckets
     }
 
+    /**
+     * The bucket that still holds [anchor] after [buckets] changed (live refresh, regroup or a new
+     * width): its exact start time first, then the bucket whose span covers it, else the nearest.
+     * Null only when there are no buckets to select.
+     */
+    fun selectionIndex(buckets: List<BarBucket>, anchor: Long?): Int? {
+        if (anchor == null || buckets.isEmpty()) return null
+        val exact = buckets.indexOfFirst { it.bar.time == anchor }
+        if (exact >= 0) return exact
+        val containing = buckets.indexOfFirst { anchor in it.bar.time..it.bar.closeTime }
+        if (containing >= 0) return containing
+        return buckets.indices.minByOrNull { i ->
+            val bar = buckets[i].bar
+            when {
+                anchor < bar.time -> bar.time - anchor
+                anchor > bar.closeTime -> anchor - bar.closeTime
+                else -> 0L
+            }
+        }
+    }
+
     fun downsampleBars(bars: List<ChartBar>, max: Int): List<ChartBar> =
         if (max < 2 || bars.size <= max) bars else downsampleBarBuckets(bars, max).map { it.bar }
 

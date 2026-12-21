@@ -86,7 +86,7 @@ fun WhyMovingCard(
             if (i > 0) RowDivider()
             Row(
                 Modifier.fillMaxWidth()
-                    .heightIn(min = 48.dp)
+                    .heightIn(min = 40.dp)
                     .clickable(role = Role.Button) { onOpen(item.link) }
                     .padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,

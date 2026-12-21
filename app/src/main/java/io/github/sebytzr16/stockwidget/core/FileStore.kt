@@ -5,6 +5,7 @@ import io.github.sebytzr16.stockwidget.core.backup.BackupSnapshot
 import io.github.sebytzr16.stockwidget.core.ledger.Ledger
 import io.github.sebytzr16.stockwidget.core.ledger.LedgerCodec
 import io.github.sebytzr16.stockwidget.core.ledger.RawLedgerRows
+import io.github.sebytzr16.stockwidget.core.ledger.hasSafeLedgerAmounts
 import io.github.sebytzr16.stockwidget.core.ledger.migrateHoldings
 import org.json.JSONException
 import org.json.JSONObject
@@ -76,9 +77,9 @@ class FileStore internal constructor(private val dir: File, private val readFile
         }
     }
 
-    fun loadMarket(): MarketData =
+    fun loadMarket(now: Long = System.currentTimeMillis()): MarketData =
         runCatching { readBytes(marketFile)?.let { Codec.decodeMarket(it.toString(Charsets.UTF_8)) } }
-            .getOrNull()?.pruneSnapshots(System.currentTimeMillis()) ?: MarketData()
+            .getOrNull()?.pruneSnapshots(now) ?: MarketData()
 
     @Synchronized
     fun saveUser(user: UserData): List<StorageNotice> {
@@ -111,9 +112,9 @@ class FileStore internal constructor(private val dir: File, private val readFile
     }
 
     @Synchronized
-    fun saveMarket(m: MarketData) {
+    fun saveMarket(m: MarketData, now: Long = System.currentTimeMillis()) {
         try {
-            writeAtomic(marketFile, Codec.encodeMarket(m.pruneSnapshots(System.currentTimeMillis())).toByteArray(Charsets.UTF_8))
+            writeAtomic(marketFile, Codec.encodeMarket(m.pruneSnapshots(now)).toByteArray(Charsets.UTF_8))
         } catch (_: IOException) {
             // Keep running on the in-memory cache.
         }
@@ -156,7 +157,7 @@ class FileStore internal constructor(private val dir: File, private val readFile
             if (!Files.isRegularFile(legacyBackup.toPath(), NOFOLLOW_LINKS)) {
                 throw IOException("Legacy holdings backup is unavailable")
             }
-            saveLedger(ledger)
+            saveLedger(ledger, legacyOpening = true)
             LedgerLoad(ledger)
         } catch (e: Exception) {
             ledgerUnavailable(e.message, canUseLegacyHoldings = true)
@@ -165,7 +166,9 @@ class FileStore internal constructor(private val dir: File, private val readFile
 
     @Synchronized
     @Throws(IOException::class)
-    fun saveLedger(ledger: Ledger) {
+    fun saveLedger(ledger: Ledger) = saveLedger(ledger, legacyOpening = false)
+
+    private fun saveLedger(ledger: Ledger, legacyOpening: Boolean) {
         if (restoreRecoveryFailed) throw IOException("Restore recovery is pending")
         if (ledgerReadFailure != null) throw IOException("Ledger could not be opened this session")
         if (ledger.isReadOnly) throw IOException("Unsupported ledger version ${ledger.version}")
@@ -176,6 +179,9 @@ class FileStore internal constructor(private val dir: File, private val readFile
             throw e
         } catch (e: JSONException) {
             throw IOException("Existing ledger is unreadable", e)
+        }
+        if (!legacyOpening && !ledger.hasSafeLedgerAmounts(existing)) {
+            throw IOException("Ledger contains an amount outside safe limits")
         }
         if (existing != null) {
             if (existing.isReadOnly) throw IOException("Unsupported ledger version ${existing.version}")
@@ -291,7 +297,8 @@ class FileStore internal constructor(private val dir: File, private val readFile
     private fun decodeUser(bytes: ByteArray): UserData {
         val text = decodeText(bytes)
         val tokener = JSONTokener(text)
-        if (tokener.nextValue() !is JSONObject || tokener.nextClean() != '\u0000') {
+        val value = JsonDepth.guard(text) { tokener.nextValue() }
+        if (value !is JSONObject || tokener.nextClean() != '\u0000') {
             throw JSONException("Invalid user file")
         }
         return Codec.decodeUser(text)

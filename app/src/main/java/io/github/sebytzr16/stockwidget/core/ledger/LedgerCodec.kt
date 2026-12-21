@@ -24,7 +24,13 @@ object LedgerCodec {
 
     fun decode(text: String): Ledger {
         val source = text.removePrefix("\uFEFF")
-        return decode(source, BoundedJson(source, limited = false).read().root)
+        return try {
+            decode(source, BoundedJson(source, limited = false).read().root)
+        } catch (e: JSONException) {
+            throw e
+        } catch (e: RuntimeException) {
+            throw JSONException("Invalid ledger").apply { initCause(e) }
+        }
     }
 
     internal fun decode(
@@ -49,14 +55,15 @@ object LedgerCodec {
                     }
                 }
             }
+            val allowLegacyAmounts = !strictRows && version == Ledger.CURRENT_VERSION
             val (transactions, rawTransactions) = decodeLedgerRows(
                 text, source.rows["transactions"].orEmpty(), json.optJSONArray("transactions"),
-                Transaction::id, ::decodeTransaction,
+                Transaction::id, { decodeTransaction(it, allowLegacyAmounts) },
                 if (strictRows) ::knownTransaction else null, preserveRaw,
             )
             val (plans, rawPlans) = decodeLedgerRows(
                 text, source.rows["plans"].orEmpty(), json.optJSONArray("plans"),
-                RecurringPlan::id, ::decodePlan,
+                RecurringPlan::id, { decodePlan(it, allowLegacyAmounts) },
                 if (strictRows) ::knownPlan else null, preserveRaw,
             )
             val (occurrences, rawOccurrences) = decodeLedgerRows(
@@ -67,6 +74,10 @@ object LedgerCodec {
             Ledger(transactions, plans, occurrences, version, RawLedgerRows(rawTransactions, rawPlans, rawOccurrences))
         } catch (e: JSONException) {
             if (version == Ledger.CURRENT_VERSION || strictRows) throw e
+            Ledger(version = version)
+        } catch (e: RuntimeException) {
+            val error = JSONException("Invalid ledger").apply { initCause(e) }
+            if (version == Ledger.CURRENT_VERSION || strictRows) throw error
             Ledger(version = version)
         }
     }
@@ -85,7 +96,12 @@ object LedgerCodec {
 
     private fun knownPlan(row: JSONObject?): Boolean {
         val cadence = row?.opt("cadence")
-        return cadence !is String || cadence in setOf("DAILY", "WEEKLY", "BIWEEKLY", "MONTHLY", "CUSTOM")
+        if (cadence is String && cadence !in setOf("DAILY", "WEEKLY", "BIWEEKLY", "MONTHLY", "CUSTOM")) return false
+        val mode = row?.opt("mode")
+        if (mode is String && RecordingMode.entries.none { it.name == mode }) return false
+        val holidayPolicy = row?.opt("holidayPolicy")
+        if (holidayPolicy is String && HolidayPolicy.entries.none { it.name == holidayPolicy }) return false
+        return true
     }
 
     private fun knownOccurrence(row: JSONObject?): Boolean {
@@ -103,6 +119,7 @@ object LedgerCodec {
         .put("currency", t.currency)
         .put("fees", t.fees.toString())
         .putOpt("fxRate", t.fxRate?.toString())
+        .putOpt("fxCurrency", t.fxCurrency.takeIf { it.isNotBlank() })
         .put("source", t.source.name)
         .put("status", t.status.name)
         .putOpt("occurrenceId", t.occurrenceId)
@@ -112,17 +129,18 @@ object LedgerCodec {
         .putOpt("hasInconsistency", true.takeIf { t.hasInconsistency })
         .putOpt("brokerRef", t.brokerRef)
 
-    private fun decodeTransaction(o: JSONObject): Transaction {
+    private fun decodeTransaction(o: JSONObject, allowLegacyAmounts: Boolean): Transaction {
         val transaction = Transaction(
             id = o.identifier("id"),
             symbol = o.identifier("symbol"),
             type = enumValueOf(o.getString("type")),
             tradeTime = o.get("tradeTime").toString().toLong(),
-            quantity = o.decimal("quantity"),
-            unitPrice = o.decimal("unitPrice"),
+            quantity = o.decimal("quantity", allowLegacyAmounts),
+            unitPrice = o.decimal("unitPrice", allowLegacyAmounts),
             currency = o.getString("currency"),
-            fees = o.decimal("fees") ?: throw JSONException("Missing fees"),
-            fxRate = o.decimal("fxRate"),
+            fees = o.decimal("fees", allowLegacyAmounts) ?: throw JSONException("Missing fees"),
+            fxRate = o.decimal("fxRate", allowLegacyAmounts),
+            fxCurrency = o.optionalString("fxCurrency").orEmpty(),
             source = enumValueOf(o.getString("source")),
             status = enumValueOf(o.getString("status")),
             occurrenceId = o.optionalString("occurrenceId"),
@@ -181,7 +199,7 @@ object LedgerCodec {
     private fun planDate(text: String): LocalDate =
         LocalDate.parse(text).also { if (it.year !in PLAN_YEARS) throw JSONException("Plan date out of range") }
 
-    private fun decodePlan(o: JSONObject) = RecurringPlan(
+    private fun decodePlan(o: JSONObject, allowLegacyAmounts: Boolean) = RecurringPlan(
         id = o.identifier("id"),
         symbol = o.identifier("symbol"),
         cadence = when (o.getString("cadence")) {
@@ -196,15 +214,17 @@ object LedgerCodec {
         endDate = o.optionalString("endDate")?.let(::planDate),
         zone = ZoneId.of(o.getString("zone")),
         expectedTime = LocalTime.parse(o.getString("expectedTime")),
-        amountCash = o.decimal("amountCash"),
-        shares = o.decimal("shares"),
+        amountCash = o.decimal("amountCash", allowLegacyAmounts),
+        shares = o.decimal("shares", allowLegacyAmounts),
         fundingCurrency = o.getString("fundingCurrency"),
-        fractionalScale = o.getInt("fractionalScale"),
+        fractionalScale = o.getInt("fractionalScale").also {
+            if (it !in 0..128) throw JSONException("Invalid fractionalScale")
+        },
         holidayPolicy = enumValueOf(o.getString("holidayPolicy")),
         paused = o.optBoolean("paused"),
         mode = o.optionalString("mode")?.let { enumValueOf<RecordingMode>(it) } ?: RecordingMode.CONFIRM,
         allowCloseFallback = o.optBoolean("allowCloseFallback"),
-        estimatedFees = o.decimal("estimatedFees") ?: BigDecimal.ZERO,
+        estimatedFees = o.decimal("estimatedFees", allowLegacyAmounts) ?: BigDecimal.ZERO,
         market = o.optJSONObject("market")?.let { market ->
             RecurringMarket(
                 exchange = market.getString("exchange"),
@@ -240,6 +260,14 @@ object LedgerCodec {
     private fun JSONObject.optionalString(key: String): String? =
         if (isNull(key)) null else (get(key) as? String ?: throw JSONException("Invalid $key"))
 
-    private fun JSONObject.decimal(key: String): BigDecimal? = optionalString(key)?.toBigDecimal()
+    private fun JSONObject.decimal(key: String, allowLegacyAmounts: Boolean): BigDecimal? = optionalString(key)?.let { text ->
+        val value = try {
+            text.toBigDecimal()
+        } catch (e: NumberFormatException) {
+            throw JSONException("Invalid $key").apply { initCause(e) }
+        }
+        if (allowLegacyAmounts || value.isLedgerAmount()) value
+        else throw JSONException("$key out of range")
+    }
 
 }

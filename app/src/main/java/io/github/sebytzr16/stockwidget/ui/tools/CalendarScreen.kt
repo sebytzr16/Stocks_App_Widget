@@ -206,7 +206,7 @@ fun CalendarScreen(vm: AppViewModel, onBack: () -> Unit) {
                 // Non-payers still count toward the portfolio yield, but not as $0.00 rows here.
                 projection.lines.filterNot { it.samples == 0 && it.annual?.signum() == 0 }.forEach { line ->
                     RowDivider()
-                    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Column(Modifier.weight(1f)) {
                             Text(line.symbol, style = MaterialTheme.typography.bodyLarge)
                             Text(
@@ -365,7 +365,7 @@ private fun Dot(color: androidx.compose.ui.graphics.Color) {
 
 @Composable
 private fun DividendRow(entry: UpcomingDividend) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Column(Modifier.weight(1f)) {
             Text(
                 stringResource(R.string.calendar_dividend_row, entry.symbol, entry.date.toString()),
@@ -386,7 +386,7 @@ private fun DividendRow(entry: UpcomingDividend) {
 
 @Composable
 private fun PlanRow(entry: PlanEntry) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Column(Modifier.weight(1f)) {
             Text(
                 stringResource(R.string.calendar_plan_row, entry.symbol, entry.date.toString()),

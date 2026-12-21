@@ -18,6 +18,9 @@ internal interface RepositoryEffects {
     fun updateWidgets()
     fun updateShortcuts(user: UserData)
     fun scheduleRefresh(minutes: Int)
+
+    /** Applies a refresh schedule or network-constraint change with the new settings values. */
+    fun rescheduleRefresh(minutes: Int, wifiOnly: Boolean, replaceChain: Boolean) = scheduleRefresh(minutes)
     fun notifyAlert(hit: AlertHit)
 
     /** (Re)schedules the scheduled auto-backup, or cancels it when off. */
@@ -34,6 +37,8 @@ internal class AndroidRepositoryEffects(private val app: Context) : RepositoryEf
     override fun updateWidgets() = WidgetUpdater.updateAll(app)
     override fun updateShortcuts(user: UserData) = Shortcuts.update(app, user)
     override fun scheduleRefresh(minutes: Int) = RefreshWorker.schedule(app, minutes)
+    override fun rescheduleRefresh(minutes: Int, wifiOnly: Boolean, replaceChain: Boolean) =
+        RefreshWorker.schedule(app, minutes, wifiOnly = wifiOnly, replaceChain = replaceChain)
     override fun scheduleAutoBackup(frequency: AutoBackupFrequency) =
         AutoBackupWorker.schedule(app, frequency, ExistingPeriodicWorkPolicy.UPDATE)
     override fun notifyAlert(hit: AlertHit) = Notifier.alert(app, hit)

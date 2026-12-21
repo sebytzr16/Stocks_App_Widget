@@ -1,5 +1,7 @@
 package io.github.sebytzr16.stockwidget.core.backup
 
+import io.github.sebytzr16.stockwidget.core.AlertHistoryEntry
+import io.github.sebytzr16.stockwidget.core.AlertKind
 import io.github.sebytzr16.stockwidget.core.AutoBackupFrequency
 import io.github.sebytzr16.stockwidget.core.Codec
 import io.github.sebytzr16.stockwidget.core.FileStore
@@ -66,6 +68,53 @@ class BackupTest {
         assertEquals(merged.unknownAlerts, Codec.decodeUser(Codec.encodeUser(merged)).unknownAlerts)
     }
 
+    @Test fun alertHistoryRoundTripsThroughBackupAndOldBackupsStillRestore() {
+        val history = listOf(
+            AlertHistoryEntry(1L, "AAPL", AlertKind.ABOVE, 120.0, 130.0, 2000L),
+            AlertHistoryEntry(2L, "MSFT", AlertKind.COST_GAIN, 20.0, null, 1000L),
+        )
+        val source = BackupBundle(now, "1.0", snapshot(UserData(alertHistory = history)))
+        val decoded = Backup.decode(Backup.encode(source))
+        val replaced = Backup.prepare(decoded, empty, RestoreMode.REPLACE)
+        assertEquals(history, replaced.user.alertHistory)
+        assertEquals(history, Codec.decodeUser(replaced.snapshot.userJson).alertHistory)
+
+        // An older backup without the field still restores and simply has no history.
+        val old = BackupBundle(
+            now, "1.0",
+            BackupSnapshot("""{"v":1,"items":[]}""", LedgerCodec.encode(Ledger())),
+        )
+        val restored = Backup.prepare(old, snapshot(UserData(alertHistory = history)), RestoreMode.REPLACE)
+        assertTrue(restored.user.alertHistory.isEmpty())
+        assertTrue(Codec.decodeUser(restored.snapshot.userJson).alertHistory.isEmpty())
+
+        // Merging an old backup without history must preserve the local rows, without duplicates.
+        val mergedOld = Backup.prepare(old, snapshot(UserData(alertHistory = history)), RestoreMode.MERGE)
+        assertEquals(history, mergedOld.user.alertHistory)
+        assertEquals(history, Codec.decodeUser(mergedOld.snapshot.userJson).alertHistory)
+        assertEquals(mergedOld.user.alertHistory.size, mergedOld.user.alertHistory.map { it.alertId to it.at }.distinct().size)
+
+        // Merge combines both histories newest first without duplicating the same firing.
+        val local = snapshot(UserData(alertHistory = listOf(history[1], history[0])))
+        val imported = BackupBundle(
+            now, "1.0",
+            BackupSnapshot(
+                Codec.encodeUser(
+                    UserData(
+                        alertHistory = listOf(
+                            history[0],
+                            AlertHistoryEntry(3L, "AAPL", AlertKind.TRAILING_STOP, 10.0, 90.0, 3000L),
+                        ),
+                    ),
+                ),
+                LedgerCodec.encode(Ledger()),
+            ),
+        )
+        val merged = Backup.prepare(imported, local, RestoreMode.MERGE)
+        assertEquals(listOf(3L, 1L, 2L), merged.user.alertHistory.map { it.alertId })
+        assertEquals(merged.user.alertHistory, Codec.decodeUser(merged.snapshot.userJson).alertHistory)
+    }
+
     @Test fun roundTripKeepsRawLedgerAndWidgetConfigs() {
         val installed = WidgetConfig.create(10, WidgetKind.SINGLE)
         val missing = WidgetConfig.create(20, WidgetKind.TWO)
@@ -112,6 +161,17 @@ class BackupTest {
         val unsafeTrade = buy("extreme", "AAPL").copy(quantity = BigDecimal("1e-100000000"))
         val unsafe = bundle().copy(snapshot = snapshot(transactions = listOf(unsafeTrade)))
         assertProblem(BackupProblem.INVALID) { Backup.decode(Backup.encode(unsafe)) }
+    }
+
+    @Test fun rejectsAlertHistoryRowsWithMissingOrUnknownKind() {
+        fun attempt(entry: String) {
+            val userJson = """{"v":1,"items":[],"alertHistory":[$entry]}"""
+            val input = bundle().copy(snapshot = BackupSnapshot(userJson, LedgerCodec.encode(Ledger())))
+            assertProblem(BackupProblem.INVALID) { Backup.encode(input) }
+        }
+        attempt("""{"id":1,"s":"AAPL","v":100.0,"t":1000}""")
+        attempt("""{"id":1,"s":"AAPL","k":"FUTURE_KIND","v":100.0,"t":1000}""")
+        attempt("""{"id":1,"s":"AAPL","k":"","v":100.0,"t":1000}""")
     }
 
     @Test fun mergeDedupesTransactionsByIdAndUnionsWatchlists() {
@@ -536,6 +596,35 @@ class BackupTest {
         assertEquals(setOf(3000L, 4000L, 5000L), copies.map { safetyCopyTime(it) }.toSet())
         assertEquals(6, copies.size)
         assertTrue("user.json" in names && "ledger.json" in names)
+    }
+
+    @Test fun largeNotesRoundTripThroughBackup() {
+        val note = "n".repeat(70_000)
+        val transaction = buy("big", "AAPL").copy(note = note)
+        val largeUser = UserData(notes = mapOf("AAPL" to note))
+        val source = BackupBundle(now, "1.0", snapshot(largeUser, listOf(transaction)))
+        val decoded = Backup.decode(Backup.encode(source))
+        assertEquals(note, Codec.decodeUser(decoded.snapshot.userJson).notes["AAPL"])
+        val prepared = Backup.prepare(decoded, snapshot(), RestoreMode.REPLACE)
+        assertEquals(note, prepared.user.notes["AAPL"])
+        assertEquals(note, prepared.ledger.transactions.single().note)
+    }
+
+    @Test fun unknownPlanEnumsArePreservedAsRawRowsInRestore() {
+        val plan = RecurringPlan(
+            "p", "AAPL", Cadence.Monthly, LocalDate.of(2024, 1, 1), null, ZoneId.of("UTC"), LocalTime.NOON,
+            BigDecimal.TEN, null, "USD", 2, HolidayPolicy.NEXT,
+        )
+        val json = LedgerCodec.encode(Ledger(plans = listOf(plan)))
+            .replace("\"mode\":\"CONFIRM\"", "\"mode\":\"FUTURE_MODE\"")
+            .replace("\"holidayPolicy\":\"NEXT\"", "\"holidayPolicy\":\"FUTURE_POLICY\"")
+        val source = BackupBundle(now, "1.0", BackupSnapshot(Codec.encodeUser(UserData()), json))
+        val decoded = Backup.decode(Backup.encode(source))
+        val result = Backup.prepare(decoded, empty, RestoreMode.REPLACE)
+        assertEquals(0, result.preview.counts.plans)
+        assertEquals(1, result.preview.counts.unknownLedgerRows)
+        assertTrue(result.ledger.rawRows.plans.single().json.contains("FUTURE_MODE"))
+        assertTrue(result.ledger.rawRows.plans.single().json.contains("FUTURE_POLICY"))
     }
 
     @Test fun legacyBackupRulesRequireClientSideEncryption() {

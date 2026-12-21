@@ -107,6 +107,8 @@ data class PortfolioHistory(
     /** The chart's value series is measured in money. */
     val timeWeighted: Boolean = false,
     val performance: PortfolioPerformance = PortfolioPerformance(),
+    /** The unsampled daily timeline, so comparisons keep dividends, fees and intermediate flows. */
+    val dailyPoints: List<PortfolioHistoryPoint> = points,
 )
 
 /**
@@ -118,6 +120,7 @@ object PortfolioAnalytics {
 
     const val OTHER_KEY = "__other__"
     const val UNKNOWN_KEY = "__unknown__"
+    const val MAX_HISTORY_POINTS = 220
 
     private val HUNDRED = BigDecimal.valueOf(100)
     private val THREE = BigDecimal.valueOf(3)
@@ -234,7 +237,7 @@ object PortfolioAnalytics {
             }
         } else rows
 
-        val (contributions, contributionsComplete) = netContributions(resolvedLedgerTransactions(trades)) { currency, _ ->
+        val (contributions, contributionsComplete) = netContributions(resolvedLedgerTransactions(trades), home) { currency, _ ->
             rate(fx, currency, home)
         }
 
@@ -407,7 +410,7 @@ object PortfolioAnalytics {
         val byTradeDate = active.groupBy { utcDate(it.tradeTime) }
         val upto = active.filterTo(mutableListOf()) { utcDate(it.tradeTime) < from }
         var positions = ledgerPositions(upto)
-        var (contributions, contributionsComplete) = netContributions(upto, ::rateOn)
+        var (contributions, contributionsComplete) = netContributions(upto, home, ::rateOn)
         var partial = false
         val points = ArrayList<PortfolioHistoryPoint>()
         var date = from
@@ -429,7 +432,7 @@ object PortfolioAnalytics {
                         actual.compareTo(without) != 0
                     }
                 }
-                val (flow, known) = netContributions(trades, ::rateOn)
+                val (flow, known) = netContributions(trades, home, ::rateOn)
                 contributions += flow
                 contributionsComplete = contributionsComplete && known
                 obscuredCash = obscuredCash || !known
@@ -473,12 +476,13 @@ object PortfolioAnalytics {
             if (!complete) partial = true
             points += PortfolioHistoryPoint(
                 date, value, contributions, complete,
-                if (obscuredCash) null else investmentCash(trades, ::rateOn),
+                if (obscuredCash) null else investmentCash(trades, home, ::rateOn),
             )
             date = date.plusDays(1)
         }
         return PortfolioHistory(
             downsample(points, maxPoints), partial, performance = PortfolioReturns.calculate(points),
+            dailyPoints = points,
         )
     }
 
@@ -550,6 +554,7 @@ object PortfolioAnalytics {
 
     private fun netContributions(
         transactions: List<Transaction>,
+        home: String,
         rateOn: (String, LocalDate) -> BigDecimal?,
     ): Pair<BigDecimal, Boolean> {
         var total = BigDecimal.ZERO
@@ -565,7 +570,7 @@ object PortfolioAnalytics {
             }
             val quantity = trade.quantity ?: continue
             val price = trade.unitPrice ?: continue
-            val amount = cashInHome(quantity * price * sign, trade, rateOn)
+            val amount = cashInHome(quantity * price * sign, trade, home, rateOn)
             if (amount == null) {
                 complete = false
                 continue
@@ -577,6 +582,7 @@ object PortfolioAnalytics {
 
     private fun investmentCash(
         trades: List<Transaction>,
+        home: String,
         rateOn: (String, LocalDate) -> BigDecimal?,
     ): BigDecimal? {
         var total = BigDecimal.ZERO
@@ -600,7 +606,7 @@ object PortfolioAnalytics {
                 val dividendRate = dividend?.takeIf {
                     Currencies.unit(it.currency).major == Currencies.unit(trade.currency).major
                 }?.fxRate
-                total += cashInHome(amount, trade, rateOn, dividendRate) ?: return null
+                total += cashInHome(amount, trade, home, rateOn, dividendRate, dividend?.fxCurrency.orEmpty()) ?: return null
             }
         }
         return total
@@ -609,17 +615,24 @@ object PortfolioAnalytics {
     private fun cashInHome(
         amount: BigDecimal,
         trade: Transaction,
+        home: String,
         rateOn: (String, LocalDate) -> BigDecimal?,
         linkedFxRate: BigDecimal? = null,
+        linkedFxCurrency: String = "",
     ): BigDecimal? {
         if (amount.signum() == 0) return BigDecimal.ZERO
         val currency = Currencies.unit(trade.currency).major
         if (currency.isBlank()) return null
-        val fxRate = trade.fxRate?.takeIf { it.signum() > 0 }
-            ?: linkedFxRate?.takeIf { it.signum() > 0 }
+        val fxRate = trade.fxRate?.takeIf { it.signum() > 0 && matchesHome(trade.fxCurrency, home) }
+            ?: linkedFxRate?.takeIf { it.signum() > 0 && matchesHome(linkedFxCurrency, home) }
             ?: rateOn(currency, utcDate(trade.tradeTime)) ?: return null
         return amount * factor(trade.currency) * fxRate
     }
+
+    /** A stored rate is only valid for the home currency it was recorded against; blank is legacy. */
+    private fun matchesHome(fxCurrency: String, home: String): Boolean =
+        fxCurrency.isBlank() || home.isBlank() ||
+            Currencies.unit(fxCurrency).major == Currencies.unit(home).major
 
     // A blank migrated opening balance retained legacy quote units when no quote was cached.
     private fun Transaction.withMigratedQuoteUnit(rawCurrency: String): Transaction =
@@ -729,7 +742,8 @@ object PortfolioAnalytics {
         if (points.size <= max || max < 3) return points
         val step = (points.size - 1).toDouble() / (max - 1)
         return List(max) { index ->
-            points[(index * step).toInt().coerceAtMost(points.lastIndex)]
+            if (index == max - 1) points.last()
+            else points[(index * step).toInt().coerceAtMost(points.lastIndex)]
         }
     }
 

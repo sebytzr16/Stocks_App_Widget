@@ -4,7 +4,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
@@ -37,7 +37,7 @@ fun SortSheet(current: SortMode, onPick: (SortMode) -> Unit, onDismiss: () -> Un
             Text(stringResource(R.string.sort_title), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(bottom = 8.dp))
             SortMode.entries.forEach { mode ->
                 Row(
-                    Modifier.fillMaxWidth().height(56.dp)
+                    Modifier.fillMaxWidth().heightIn(min = 40.dp)
                         .selectable(selected = mode == current, onClick = { onPick(mode) }, role = Role.RadioButton),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {

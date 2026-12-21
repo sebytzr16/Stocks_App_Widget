@@ -43,6 +43,15 @@
     <string name="status_closed_at">%1$s closed · opens %2$s</string>
     <string name="duration_hm">%1$dh %2$dm</string>
     <string name="duration_m">%1$dm</string>
+    <string name="duration_lt_min">&lt;1m</string>
+
+    <!-- Home session countdown -->
+    <string name="countdown_hm">%1$dh %2$02dm</string>
+    <string name="countdown_dh">%1$dd %2$dh</string>
+    <string name="session_closes_in">%1$s · closes in %2$s</string>
+    <string name="session_opens_in">%1$s · opens in %2$s</string>
+    <string name="session_pre_opens_in">%1$s · pre-market · opens in %2$s</string>
+    <string name="session_post_closes_in">%1$s · after hours · closes in %2$s</string>
 
     <!-- Sorting -->
     <string name="sort_by">Sort: %1$s</string>
@@ -214,6 +223,21 @@
     <string name="news_also_reported_by">Also reported by %1$s</string>
     <string name="news_source_unknown">Unknown source</string>
     <string name="news_link_failed">Couldn\'t open that article.</string>
+    <string name="retry">Try again</string>
+    <string name="alert_notifications_rationale">Price alerts arrive as notifications. When you save, allow notifications so this alert can reach you.</string>
+    <string name="alert_snoozed">Snoozed until %1$s</string>
+    <string name="alert_snooze">Snooze notifications</string>
+    <string name="alert_snooze_1h">1 hour</string>
+    <string name="alert_snooze_4h">4 hours</string>
+    <string name="alert_snooze_1d">1 day</string>
+    <string name="alert_snooze_clear">Turn off snooze</string>
+    <string name="quiet_hours">Quiet hours</string>
+    <string name="quiet_hours_hint">Silence alert notifications during this window</string>
+    <string name="quiet_hours_start">Quiet hours start</string>
+    <string name="quiet_hours_end">Quiet hours end</string>
+    <string name="alert_history">Alert history</string>
+    <string name="alert_history_hint">Recently triggered alerts kept on this device</string>
+    <string name="alert_history_empty">No alerts have triggered yet.</string>
     <string name="feed_empty">No news for your stocks yet. Pull down to refresh.</string>
     <string name="feed_failed">Couldn\'t load news. Pull down to refresh.</string>
     <string name="feed_partial_failed">Some stories couldn\'t be loaded (%1$s). Pull down to refresh.</string>
@@ -259,6 +283,35 @@
     <string name="alert_kind_macd_bearish">MACD bearish</string>
     <string name="alert_kind_sma_above">Above SMA</string>
     <string name="alert_kind_sma_below">Below SMA</string>
+    <string name="alert_kind_trailing_stop">Trailing stop</string>
+    <string name="alert_kind_trailing_rise">Trailing rise</string>
+    <string name="alert_kind_cost_gain">Gain vs cost</string>
+    <string name="alert_kind_cost_loss">Loss vs cost</string>
+    <string name="alert_trailing_stop">Trailing stop %1$s%% below high</string>
+    <string name="alert_trailing_rise">Trailing rise %1$s%% above low</string>
+    <string name="alert_cost_gain">Gain vs cost +%1$s%%</string>
+    <string name="alert_cost_loss">Loss vs cost −%1$s%%</string>
+    <string name="field_trailing_stop">Drop from high (%)</string>
+    <string name="field_trailing_rise">Rise from low (%)</string>
+    <string name="field_cost_gain">Gain vs cost (%)</string>
+    <string name="field_cost_loss">Loss vs cost (%)</string>
+    <string name="alert_hint_trailing_stop">Fires when the price falls this much from its highest price since the alert was created</string>
+    <string name="alert_hint_trailing_rise">Fires when the price rises this much from its lowest price since the alert was created</string>
+    <string name="alert_hint_cost_gain">Fires when your unrealized return on this holding reaches this gain over its average cost</string>
+    <string name="alert_hint_cost_loss">Fires when your unrealized loss on this holding reaches this much below its average cost</string>
+    <string name="alert_cost_unavailable">Enter a position with an average cost first; cost-basis alerts need a holding.</string>
+    <string name="alert_title_trailing_stop">%1$s dropped %2$s%% from its high</string>
+    <string name="alert_title_trailing_rise">%1$s rose %2$s%% from its low</string>
+    <string name="alert_title_cost_gain">%1$s is up %2$s%% on your cost</string>
+    <string name="alert_title_cost_loss">%1$s is down %2$s%% on your cost</string>
+    <string name="alert_history_title">Alert history</string>
+    <string name="alert_history_clear">Clear</string>
+    <string name="alert_history_clear_title">Clear alert history?</string>
+    <string name="alert_history_clear_message">Remove all %1$d fired alerts from the history? This cannot be undone.</string>
+    <string name="alert_history_entry">%1$s · %2$s</string>
+    <string name="alert_history_detail">Threshold %1$s · Price %2$s · %3$s</string>
+    <string name="alert_unit_percent" formatted="false">%</string>
+    <string name="alert_unit_multiple" formatted="false">×</string>
     <string name="field_rsi_level">RSI level</string>
     <string name="field_sma_days">Moving average</string>
     <string name="sma_days_option">%1$d-day</string>
@@ -507,6 +560,8 @@
     <string name="refresh_battery_note">Live and 5 min use more battery and data.</string>
     <string name="only_when_open">Only while markets are open</string>
     <string name="only_when_open_hint">Saves battery and data. Crypto keeps updating.</string>
+    <string name="wifi_only_refresh">Only on unmetered networks</string>
+    <string name="wifi_only_refresh_hint">Background refresh waits for an unmetered connection.</string>
     <string name="group_alerts">Alerts</string>
     <string name="price_alerts_hint">Get a notification when an alert triggers</string>
     <string name="notifications_off">Notifications are off</string>
@@ -774,6 +829,7 @@
     <string name="error_transaction_fx">Enter a rate greater than zero.</string>
     <string name="error_transaction_currency">Enter the transaction currency.</string>
     <string name="error_transaction_amount">Enter an amount.</string>
+    <string name="error_transaction_value">The number is too large or too precise.</string>
 
     <!-- CSV import and export -->
     <string name="csv_import">Import CSV</string>
@@ -792,6 +848,7 @@
     <string name="csv_field_currency">Currency</string>
     <string name="csv_field_fees">Fees</string>
     <string name="csv_field_fx">FX rate</string>
+    <string name="csv_field_fx_currency">FX currency</string>
     <string name="csv_field_note">Note</string>
     <string name="csv_field_status">Status</string>
     <string name="csv_field_exchange">Exchange</string>
@@ -807,6 +864,7 @@
     <string name="csv_type_needed">This file has no type column. Pick the type to import every row as.</string>
     <string name="csv_issue_cost">Invalid total cost</string>
     <string name="csv_issue_ignored">Cash transfer or deposit, skipped</string>
+    <string name="csv_issue_value">Number too large or too precise</string>
     <string name="csv_preview_summary">%1$d rows ready · %2$d duplicates skipped</string>
     <string name="csv_preview_confirm">Import %1$d</string>
     <string name="csv_row_summary">Line %1$d · %2$s · %3$s · %4$s</string>
@@ -1168,6 +1226,8 @@
     <string name="fund_metric_explain">Show explanation</string>
     <string name="fund_expand">Show details</string>
     <string name="fund_collapse">Hide details</string>
+    <string name="volume_vs_average">Volume vs average · %1$s×</string>
+    <string name="fund_valuation">Valuation</string>
     <string name="fund_stats">Key statistics</string>
     <string name="fund_company">Company</string>
     <string name="fund_financials">Financials</string>
@@ -1290,6 +1350,7 @@
     <string name="trend_up" translatable="false">▲</string>
     <string name="trend_down" translatable="false">▼</string>
     <string name="detail_data_time">Last trade %1$s · may be delayed</string>
+    <string name="detail_live">Live · %1$s</string>
 
     <!-- Watchlist secondary column -->
     <string name="watch_column_title">Row metric</string>

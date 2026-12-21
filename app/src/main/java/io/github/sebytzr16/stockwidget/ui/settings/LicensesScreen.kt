@@ -1,8 +1,6 @@
 package io.github.sebytzr16.stockwidget.ui.settings
 
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -116,8 +114,8 @@ private fun LibraryRow(entry: LicenseEntry, onClick: () -> Unit) {
 @Composable
 private fun LicenseRow(name: String, detail: String, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 56.dp)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 40.dp)
+            .padding(horizontal = 16.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -142,6 +140,7 @@ private fun LicenseRow(name: String, detail: String, onClick: () -> Unit) {
 }
 
 private fun open(context: Context, url: String) {
-    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-        .onFailure { Toast.makeText(context, R.string.licenses_open_failed, Toast.LENGTH_SHORT).show() }
+    if (!io.github.sebytzr16.stockwidget.core.SafeLinks.open(context, url)) {
+        Toast.makeText(context, R.string.licenses_open_failed, Toast.LENGTH_SHORT).show()
+    }
 }

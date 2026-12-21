@@ -2,6 +2,7 @@ package io.github.sebytzr16.stockwidget.core.news
 
 import io.github.sebytzr16.stockwidget.core.NewsCategory
 import io.github.sebytzr16.stockwidget.core.NewsItem
+import io.github.sebytzr16.stockwidget.core.SafeLinks
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -71,7 +72,8 @@ object NewsJson {
         for (i in 0 until array.length()) {
             val o = array.optJSONObject(i) ?: continue
             val title = o.text("t", "title") ?: continue
-            val link = o.text("l", "link").orEmpty()
+            val link = o.text("l", "link") ?: continue
+            if (!SafeLinks.isWebUrl(link)) continue
             val thumbnail = o.text("tu", "thumbnailUrl")
             out += NewsItem(
                 title = title,

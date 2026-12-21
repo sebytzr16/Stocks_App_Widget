@@ -298,7 +298,22 @@ internal object Backup {
                     !alert.optDouble("v", Double.NaN).isFinite()) invalid()
             }
         }
-        for (name in listOf("watchlists", "alerts", "widgetConfigsDetached")) {
+        user.optJSONArray("alertHistory")?.let { history ->
+            for (i in 0 until history.length()) {
+                val entry = history.optJSONObject(i) ?: invalid()
+                val kind = entry.opt("k") as? String
+                if ((entry.opt("s") as? String).isNullOrBlank() || entry.opt("id") !is Number ||
+                    kind.isNullOrBlank() || Codec.alertKind(kind) == null ||
+                    !entry.optDouble("v", Double.NaN).isFinite() ||
+                    entry.opt("t") !is Number || !entry.optDouble("t", Double.NaN).isFinite()) invalid()
+                val price = entry.opt("p")
+                if (price != null && price != JSONObject.NULL &&
+                    (price !is Number || !entry.optDouble("p", Double.NaN).isFinite())) invalid()
+                val currency = entry.opt("cur")
+                if (currency != null && currency != JSONObject.NULL && currency !is String) invalid()
+            }
+        }
+        for (name in listOf("watchlists", "alerts", "alertHistory", "widgetConfigsDetached")) {
             if (user.has(name) && user.optJSONArray(name) == null) invalid()
         }
         for (name in listOf("holdings", "notes", "widgets", "settings", "wthemes", "widgetConfigs")) {

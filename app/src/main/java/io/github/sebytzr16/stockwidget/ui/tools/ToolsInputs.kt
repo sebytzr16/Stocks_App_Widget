@@ -75,7 +75,7 @@ fun ToolsMessage(text: String, modifier: Modifier = Modifier) {
         text,
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = modifier.fillMaxWidth().padding(vertical = 12.dp),
+        modifier = modifier.fillMaxWidth().padding(vertical = 6.dp),
     )
 }
 
@@ -86,6 +86,6 @@ fun ToolsFootnote(text: String) {
         text,
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 20.dp),
+        modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 16.dp),
     )
 }

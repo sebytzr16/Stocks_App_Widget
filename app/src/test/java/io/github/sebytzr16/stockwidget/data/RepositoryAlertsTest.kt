@@ -15,7 +15,10 @@ import io.github.sebytzr16.stockwidget.core.RangeSeries
 import io.github.sebytzr16.stockwidget.core.SearchResult
 import io.github.sebytzr16.stockwidget.core.Settings
 import io.github.sebytzr16.stockwidget.core.UserData
+import io.github.sebytzr16.stockwidget.core.WatchItem
 import io.github.sebytzr16.stockwidget.core.YahooClient
+import io.github.sebytzr16.stockwidget.core.testYahooClient
+import io.github.sebytzr16.stockwidget.core.ledger.HoldingInput
 import io.github.sebytzr16.stockwidget.core.provider.YahooProvider
 import io.github.sebytzr16.stockwidget.core.provider.MarketDataProvider
 import io.github.sebytzr16.stockwidget.core.provider.ProviderError
@@ -83,7 +86,7 @@ class RepositoryAlertsTest {
             .getJSONObject("indicators").getJSONArray("quote").getJSONObject(0)
             .getJSONArray("close").put(0, 999.0)
         var calls = 0
-        val client = YahooClient(YahooClient.USER_AGENT, System::currentTimeMillis, {}, { 0L }) {
+        val client = testYahooClient {
             calls++
             YahooClient.Response(200, if (calls == 1) fixture else updated.toString())
         }
@@ -274,13 +277,332 @@ class RepositoryAlertsTest {
         assertTrue(repo.user.value.alerts.single().armed)
     }
 
+    @Test(timeout = 10_000)
+    fun foregroundVisibleRefreshFiresAlertAndPersistsHistoryOnce() = runBlocking {
+        val effects = RecordingEffects()
+        val store = FileStore(temp.root)
+        store.saveUser(
+            UserData(
+                items = listOf(WatchItem("AAPL", "Apple")),
+                alerts = listOf(PriceAlert(1L, "AAPL", AlertKind.ABOVE, 90.0)),
+            ),
+        )
+        store.saveMarket(MarketData())
+        val repo = Repository(store, RecordingProvider(), scope, effects, Dispatchers.Unconfined, null)
+
+        // The Live foreground refresh evaluates alerts, not only the background refresh.
+        repo.refreshVisible(setOf("AAPL"))
+        assertEquals(1, effects.notified.size)
+        val fired = repo.user.value.alertHistory.single()
+        assertEquals(1L, fired.alertId)
+        assertEquals("AAPL", fired.symbol)
+        assertEquals(AlertKind.ABOVE, fired.kind)
+        assertEquals(90.0, fired.threshold, 0.0)
+        assertEquals(100.0, fired.price!!, 0.0)
+        assertTrue(fired.at > 0L)
+        assertFalse(repo.user.value.alerts.single().armed)
+        // The disarmed state and history row must be on disk, not only in memory.
+        val persisted = store.loadUser()
+        assertEquals(1, persisted.alertHistory.size)
+        assertEquals(fired, persisted.alertHistory.single())
+        assertFalse(persisted.alerts.single().armed)
+
+        // A background pass for the same quote must not fire the same crossing again.
+        repo.refresh(force = true, only = setOf("AAPL"))
+        assertEquals(1, effects.notified.size)
+        assertEquals(1, repo.user.value.alertHistory.size)
+
+        // A fresh Repository loaded from disk must not fire it again either.
+        val reloaded = Repository(store, RecordingProvider(), scope, effects, Dispatchers.Unconfined, null)
+        reloaded.refresh(force = true, only = setOf("AAPL"))
+        assertEquals(1, effects.notified.size)
+        assertEquals(1, reloaded.user.value.alertHistory.size)
+        assertFalse(reloaded.user.value.alerts.single().armed)
+
+        repo.clearAlertHistory()
+        assertTrue(repo.user.value.alertHistory.isEmpty())
+        assertTrue(store.loadUser().alertHistory.isEmpty())
+        assertEquals(1, repo.user.value.alerts.size)
+        assertEquals(1, store.loadUser().alerts.size)
+    }
+
+    @Test(timeout = 10_000)
+    fun costBasisAlertUsesTheHoldingsCostAndRecordsHistory() = runBlocking {
+        val effects = RecordingEffects()
+        val store = FileStore(temp.root)
+        store.saveUser(
+            UserData(
+                items = listOf(WatchItem("AAPL", "Apple")),
+                holdings = mapOf("AAPL" to Holding(shares = 2.0, avgCost = 50.0)),
+                alerts = listOf(PriceAlert(5L, "AAPL", AlertKind.COST_GAIN, 20.0)),
+            ),
+        )
+        store.saveMarket(MarketData())
+        val repo = Repository(store, RecordingProvider(), scope, effects, Dispatchers.Unconfined, null)
+
+        repo.refreshVisible(setOf("AAPL"))
+        assertEquals(1, effects.notified.size)
+        assertEquals(AlertKind.COST_GAIN, effects.notified.single().alert.kind)
+        // Price 100 against the holding's unit cost 50 is +100%, not 0% from the total cost 100.
+        assertEquals(100.0, effects.notified.single().percent!!, 1e-9)
+        val fired = repo.user.value.alertHistory.single()
+        assertEquals(5L, fired.alertId)
+        assertEquals(AlertKind.COST_GAIN, fired.kind)
+        assertEquals(20.0, fired.threshold, 0.0)
+        assertEquals(100.0, fired.price!!, 0.0)
+    }
+
+    @Test(timeout = 10_000)
+    fun costAlertDoesNotFireWhenHoldingIsSoldDuringNetworkRefresh() = runBlocking {
+        val effects = RecordingEffects()
+        val store = FileStore(temp.root)
+        store.saveUser(
+            UserData(
+                items = listOf(WatchItem("AAPL", "Apple")),
+                holdings = mapOf("AAPL" to Holding(shares = 1.0, avgCost = 50.0)),
+                settings = Settings(homeCurrency = "USD"),
+                alerts = listOf(
+                    PriceAlert(5L, "AAPL", AlertKind.COST_GAIN, 20.0),
+                    // Forces a history request after the user snapshot was captured.
+                    PriceAlert(6L, "AAPL", AlertKind.PCT_PERIOD, 50.0, periodDays = 5),
+                ),
+            ),
+        )
+        store.saveMarket(MarketData())
+        var repo: Repository? = null
+        val provider = object : MarketDataProvider by RecordingProvider() {
+            override suspend fun quote(symbol: String, name: String?, previous: Quote?): ProviderResult<Quote> {
+                val at = System.currentTimeMillis()
+                return ProviderResult.Success(
+                    Quote(symbol, name ?: symbol, price = 100.0, previousClose = 100.0, fetchedAt = at, marketTime = at, currency = "USD"),
+                )
+            }
+
+            override suspend fun history(symbol: String, range: ChartRange): ProviderResult<RangeSeries> {
+                // The user sells while the refresh is in flight.
+                repo?.setHolding(symbol, null)
+                return ProviderResult.Failure(ProviderError.Unavailable)
+            }
+        }
+        val created = Repository(store, provider, scope, effects, Dispatchers.Unconfined, null)
+        repo = created
+
+        created.refreshVisible(setOf("AAPL"))
+        assertTrue(effects.notified.isEmpty())
+        assertTrue(created.user.value.alerts.first { it.id == 5L }.armed)
+        assertTrue(created.user.value.alertHistory.isEmpty())
+    }
+
+    @Test(timeout = 10_000)
+    fun costAlertDoesNotFireWhenCostBasisChangesDuringNetworkRefresh() = runBlocking {
+        val effects = RecordingEffects()
+        val store = FileStore(temp.root)
+        store.saveUser(
+            UserData(
+                items = listOf(WatchItem("AAPL", "Apple")),
+                holdings = mapOf("AAPL" to Holding(shares = 1.0, avgCost = 50.0)),
+                settings = Settings(homeCurrency = "USD"),
+                alerts = listOf(
+                    PriceAlert(5L, "AAPL", AlertKind.COST_GAIN, 20.0),
+                    PriceAlert(6L, "AAPL", AlertKind.PCT_PERIOD, 50.0, periodDays = 5),
+                ),
+            ),
+        )
+        store.saveMarket(MarketData())
+        var repo: Repository? = null
+        val provider = object : MarketDataProvider by RecordingProvider() {
+            override suspend fun quote(symbol: String, name: String?, previous: Quote?): ProviderResult<Quote> {
+                val at = System.currentTimeMillis()
+                return ProviderResult.Success(
+                    Quote(symbol, name ?: symbol, price = 100.0, previousClose = 100.0, fetchedAt = at, marketTime = at, currency = "USD"),
+                )
+            }
+
+            override suspend fun history(symbol: String, range: ChartRange): ProviderResult<RangeSeries> {
+                // Raising the cost from 50 to 200 flips +100% into -50%.
+                repo?.setHolding(symbol, HoldingInput(java.math.BigDecimal.ONE, java.math.BigDecimal(200), "USD"))
+                return ProviderResult.Failure(ProviderError.Unavailable)
+            }
+        }
+        val created = Repository(store, provider, scope, effects, Dispatchers.Unconfined, null)
+        repo = created
+
+        created.refreshVisible(setOf("AAPL"))
+        assertTrue(effects.notified.isEmpty())
+        assertTrue(created.user.value.alerts.first { it.id == 5L }.armed)
+        assertTrue(created.user.value.alertHistory.isEmpty())
+    }
+
+    @Test(timeout = 10_000)
+    fun costAlertConvertsLedgerCostCurrencyWithCachedFx() = runBlocking {
+        val effects = RecordingEffects()
+        val store = FileStore(temp.root)
+        store.saveUser(
+            UserData(
+                items = listOf(WatchItem("AAPL", "Apple")),
+                holdings = mapOf("AAPL" to Holding(shares = 1.0, avgCost = 50.0, costCurrency = "EUR")),
+                settings = Settings(homeCurrency = "USD"),
+                alerts = listOf(PriceAlert(7L, "AAPL", AlertKind.COST_GAIN, 20.0)),
+            ),
+        )
+        store.saveMarket(MarketData(fx = mapOf("EURUSD" to 1.2), fxAt = mapOf("EURUSD" to System.currentTimeMillis())))
+        var price = 60.0
+        val provider = object : MarketDataProvider by RecordingProvider() {
+            override suspend fun quote(symbol: String, name: String?, previous: Quote?): ProviderResult<Quote> {
+                if (symbol != "AAPL") return ProviderResult.Failure(ProviderError.Unavailable)
+                val at = System.currentTimeMillis()
+                return ProviderResult.Success(
+                    Quote(symbol, name ?: symbol, price = price, previousClose = price, fetchedAt = at, marketTime = at, currency = "USD"),
+                )
+            }
+        }
+        val repo = Repository(store, provider, scope, effects, Dispatchers.Unconfined, null)
+
+        // 50 EUR is 60 USD, so 60 USD is 0% and must not fire; the old raw comparison saw +20%.
+        repo.refreshVisible(setOf("AAPL"))
+        assertTrue(effects.notified.isEmpty())
+        assertTrue(repo.user.value.alerts.single().armed)
+
+        // 72 USD is exactly +20% over the converted 60 USD cost.
+        price = 72.0
+        repo.refreshVisible(setOf("AAPL"))
+        assertEquals(1, effects.notified.size)
+        assertEquals(20.0, effects.notified.single().percent!!, 1e-9)
+    }
+
+    @Test(timeout = 10_000)
+    fun costAlertWaitsForMissingRateThenRefreshesLedgerOnlyCurrency() = runBlocking {
+        val effects = RecordingEffects()
+        val store = FileStore(temp.root)
+        store.saveUser(
+            UserData(
+                items = listOf(WatchItem("AAPL", "Apple")),
+                holdings = mapOf("AAPL" to Holding(shares = 1.0, avgCost = 50.0, costCurrency = "EUR")),
+                settings = Settings(homeCurrency = "USD"),
+                alerts = listOf(PriceAlert(8L, "AAPL", AlertKind.COST_GAIN, 20.0)),
+            ),
+        )
+        store.saveMarket(MarketData())
+        var fxAvailable = false
+        val provider = object : MarketDataProvider by RecordingProvider() {
+            override suspend fun quote(symbol: String, name: String?, previous: Quote?): ProviderResult<Quote> {
+                val at = System.currentTimeMillis()
+                val price = when (symbol) {
+                    "AAPL" -> 72.0
+                    "EURUSD=X" -> if (fxAvailable) 1.2 else return ProviderResult.Failure(ProviderError.Unavailable)
+                    else -> error("Unexpected request $symbol")
+                }
+                return ProviderResult.Success(
+                    Quote(symbol, name ?: symbol, price = price, previousClose = price, fetchedAt = at, marketTime = at, currency = "USD"),
+                )
+            }
+        }
+        val repo = Repository(store, provider, scope, effects, Dispatchers.Unconfined, null)
+
+        repo.refreshVisible(setOf("AAPL"))
+        assertTrue(effects.notified.isEmpty())
+        assertTrue(repo.user.value.alerts.single().armed)
+        assertTrue(repo.user.value.alertHistory.isEmpty())
+
+        fxAvailable = true
+        // Live ticks only read cached FX. A regular refresh must request the ledger pair.
+        repo.refresh(force = true, only = setOf("AAPL"))
+        assertEquals(1.2, repo.market.value.fx.getValue("EURUSD"), 0.0)
+        assertEquals(20.0, effects.notified.single().percent!!, 1e-9)
+    }
+
+    @Test(timeout = 10_000)
+    fun costAlertRequiresFreshTimestampsOnBothLegsOfCrossRate() = runBlocking {
+        val effects = RecordingEffects()
+        val store = FileStore(temp.root)
+        store.saveUser(
+            UserData(
+                items = listOf(WatchItem("AAPL", "Apple")),
+                holdings = mapOf("AAPL" to Holding(shares = 1.0, avgCost = 50.0, costCurrency = "EUR")),
+                settings = Settings(homeCurrency = "CAD"),
+                alerts = listOf(PriceAlert(9L, "AAPL", AlertKind.COST_GAIN, 15.0)),
+            ),
+        )
+        // The EUR leg is stale and the inverse USD leg has no timestamp.
+        store.saveMarket(MarketData(fx = mapOf("EURCAD" to 1.5, "USDCAD" to 1.25), fxAt = mapOf("EURCAD" to 1L)))
+        var available = emptySet<String>()
+        val provider = object : MarketDataProvider by RecordingProvider() {
+            override suspend fun quote(symbol: String, name: String?, previous: Quote?): ProviderResult<Quote> {
+                if (symbol != "AAPL" && symbol !in available) return ProviderResult.Failure(ProviderError.Unavailable)
+                val price = when (symbol) {
+                    "AAPL" -> 72.0
+                    "EURCAD=X" -> 1.5
+                    "USDCAD=X" -> 1.25
+                    else -> error("Unexpected request $symbol")
+                }
+                val now = System.currentTimeMillis()
+                return ProviderResult.Success(
+                    Quote(symbol, symbol, price = price, previousClose = price, fetchedAt = now, marketTime = now, currency = "USD"),
+                )
+            }
+        }
+        val repo = Repository(store, provider, scope, effects, Dispatchers.Unconfined, null)
+
+        repo.refreshVisible(setOf("AAPL"))
+        assertTrue(effects.notified.isEmpty())
+        available = setOf("USDCAD=X")
+        repo.refresh(force = true, only = setOf("AAPL"))
+        assertTrue(repo.market.value.fxAt.getValue("USDCAD") > 1L)
+        assertTrue(effects.notified.isEmpty())
+        assertTrue(repo.user.value.alerts.single().armed)
+        assertTrue(repo.user.value.alertHistory.isEmpty())
+
+        available = setOf("EURCAD=X")
+        repo.refresh(force = true, only = setOf("AAPL"))
+        assertTrue(repo.market.value.fxAt.getValue("EURCAD") > 1L)
+        assertEquals(20.0, effects.notified.single().percent!!, 1e-9)
+    }
+
+    @Test(timeout = 10_000)
+    fun trailingAlertIgnoresStaleCachedPriceAndSeedsFromFirstFreshQuote() = runBlocking {
+        val effects = RecordingEffects()
+        val store = FileStore(temp.root)
+        val stale = System.currentTimeMillis() - 10 * 86_400_000L
+        store.saveUser(UserData(items = listOf(WatchItem("AAPL", "Apple")), settings = Settings(homeCurrency = "USD")))
+        store.saveMarket(
+            MarketData(
+                quotes = mapOf(
+                    "AAPL" to Quote("AAPL", price = 100.0, fetchedAt = stale, marketTime = stale, currency = "USD"),
+                ),
+            ),
+        )
+        var price = 80.0
+        val provider = object : MarketDataProvider by RecordingProvider() {
+            override suspend fun quote(symbol: String, name: String?, previous: Quote?): ProviderResult<Quote> {
+                val at = System.currentTimeMillis()
+                return ProviderResult.Success(
+                    Quote(symbol, name ?: symbol, price = price, previousClose = price, fetchedAt = at, marketTime = at, currency = "USD"),
+                )
+            }
+        }
+        val repo = Repository(store, provider, scope, effects, Dispatchers.Unconfined, null)
+
+        repo.addAlert("AAPL", AlertKind.TRAILING_STOP, 10.0)
+        // The cached 100 is stale, so it must not seed the trailing peak.
+        assertNull(repo.user.value.alerts.single().baseline)
+
+        repo.refreshVisible(setOf("AAPL"))
+        assertTrue(effects.notified.isEmpty())
+        assertEquals(80.0, repo.user.value.alerts.single().baseline!!, 1e-9)
+
+        price = 72.0
+        repo.refreshVisible(setOf("AAPL"))
+        assertEquals(1, effects.notified.size)
+        assertEquals(-10.0, effects.notified.single().percent!!, 1e-9)
+    }
+
     private fun repository(provider: MarketDataProvider) =
         Repository(FileStore(temp.root), provider, scope, SilentEffects, Dispatchers.Unconfined, null)
 
     @Test(timeout = 10_000)
     fun freshYahooQuoteWithoutBarsFallsThroughToHistory() = runBlocking {
         val fixture = javaClass.getResource("/chart/aapl-1d-prepost.json")!!.readText()
-        val client = YahooClient(YahooClient.USER_AGENT, System::currentTimeMillis, {}, { 0L }) {
+        val client = testYahooClient {
             YahooClient.Response(200, fixture)
         }
         FileStore(temp.root).saveMarket(MarketData(quotes = mapOf(

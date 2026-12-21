@@ -1,12 +1,8 @@
 package io.github.sebytzr16.stockwidget.ui.settings
 
-import android.Manifest
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -58,6 +54,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.sebytzr16.stockwidget.BuildConfig
 import io.github.sebytzr16.stockwidget.R
+import io.github.sebytzr16.stockwidget.core.AlertHistoryEntry
 import io.github.sebytzr16.stockwidget.core.Currencies
 import io.github.sebytzr16.stockwidget.core.IndexTickerSpeed
 import io.github.sebytzr16.stockwidget.core.Indices
@@ -77,9 +74,14 @@ import io.github.sebytzr16.stockwidget.ui.components.RowDivider
 import io.github.sebytzr16.stockwidget.ui.components.Segmented
 import io.github.sebytzr16.stockwidget.ui.components.SwitchRow
 import io.github.sebytzr16.stockwidget.ui.components.ValueRow
+import io.github.sebytzr16.stockwidget.ui.components.rememberNotificationPermissionRequest
+import io.github.sebytzr16.stockwidget.ui.detail.alertKindLabel
 import io.github.sebytzr16.stockwidget.ui.theme.LocalPalette
 import kotlinx.coroutines.CancellationException
+import java.text.DateFormat
 import java.util.Currency
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -98,7 +100,7 @@ fun SettingsScreen(
     var dialog by rememberSaveable { mutableStateOf<String?>(null) }
     var canNotify by remember { mutableStateOf(Notifier.canNotify(context)) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { canNotify = Notifier.canNotify(context) }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { canNotify = it }
+    val requestNotifications = rememberNotificationPermissionRequest { granted -> canNotify = granted }
     val update: ((Settings) -> Settings) -> Unit = { vm.updateSettings(it) }
     val background = MaterialTheme.colorScheme.background
     val moversSummary = s.moversCategories.map { context.getString(moverCategoryLabel(it)) }
@@ -240,6 +242,10 @@ fun SettingsScreen(
                         )
                     }
                     RowDivider()
+                    SwitchRow(stringResource(R.string.wifi_only_refresh), stringResource(R.string.wifi_only_refresh_hint), s.wifiOnlyRefresh) { on ->
+                        update { it.copy(wifiOnlyRefresh = on) }
+                    }
+                    RowDivider()
                     SwitchRow(stringResource(R.string.only_when_open), stringResource(R.string.only_when_open_hint), s.onlyWhenOpen) { on ->
                         update { it.copy(onlyWhenOpen = on) }
                     }
@@ -248,7 +254,31 @@ fun SettingsScreen(
                 Group(stringResource(R.string.group_alerts)) {
                     SwitchRow(stringResource(R.string.price_alerts), stringResource(R.string.price_alerts_hint), s.alertsEnabled) { on ->
                         update { it.copy(alertsEnabled = on) }
-                        if (on && !canNotify && Build.VERSION.SDK_INT >= 33) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        if (on && !canNotify) requestNotifications()
+                    }
+                    RowDivider()
+                    SwitchRow(
+                        stringResource(R.string.quiet_hours),
+                        stringResource(R.string.quiet_hours_hint),
+                        s.quietHoursEnabled,
+                    ) { on ->
+                        update { it.copy(quietHoursEnabled = on) }
+                    }
+                    if (s.quietHoursEnabled) {
+                        RowDivider()
+                        ValueRow(
+                            stringResource(R.string.quiet_hours_start),
+                            null,
+                            formatQuietTime(s.quietStartMinutes),
+                            onClick = { dialog = "quietStart" },
+                        )
+                        RowDivider()
+                        ValueRow(
+                            stringResource(R.string.quiet_hours_end),
+                            null,
+                            formatQuietTime(s.quietEndMinutes),
+                            onClick = { dialog = "quietEnd" },
+                        )
                     }
                     if (s.alertsEnabled && !canNotify) {
                         RowDivider()
@@ -258,6 +288,15 @@ fun SettingsScreen(
                             null,
                             icon = R.drawable.ic_bell_off,
                             onClick = { openNotificationSettings(context) },
+                        )
+                    }
+                    if (user.alertHistory.isNotEmpty()) {
+                        RowDivider()
+                        ValueRow(
+                            stringResource(R.string.alert_history),
+                            stringResource(R.string.alert_history_hint),
+                            user.alertHistory.size.toString(),
+                            onClick = { dialog = "alertHistory" },
                         )
                     }
                 }
@@ -310,7 +349,7 @@ fun SettingsScreen(
                     stringResource(R.string.disclaimer),
                     style = MaterialTheme.typography.bodySmall,
                     color = LocalPalette.current.text3,
-                    modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 20.dp),
+                    modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 16.dp),
                 )
             }
         }
@@ -339,6 +378,22 @@ fun SettingsScreen(
             onPick = { column -> update { it.copy(watchColumn = column) }; dialog = null },
             onDismiss = { dialog = null },
         )
+        "quietStart" -> QuietHourDialog(
+            title = stringResource(R.string.quiet_hours_start),
+            current = s.quietStartMinutes,
+            onPick = { minutes -> update { it.copy(quietStartMinutes = minutes) }; dialog = null },
+            onDismiss = { dialog = null },
+        )
+        "quietEnd" -> QuietHourDialog(
+            title = stringResource(R.string.quiet_hours_end),
+            current = s.quietEndMinutes,
+            onPick = { minutes -> update { it.copy(quietEndMinutes = minutes) }; dialog = null },
+            onDismiss = { dialog = null },
+        )
+        "alertHistory" -> AlertHistoryDialog(
+            history = user.alertHistory,
+            onDismiss = { dialog = null },
+        )
     }
 }
 
@@ -360,7 +415,7 @@ private fun CurrencyDialog(current: String, onPick: (String) -> Unit, onDismiss:
             LazyColumn(state = state, modifier = Modifier.heightIn(max = 420.dp)) {
                 items(Currencies.HOME_CHOICES, key = { it }) { code ->
                     Row(
-                        Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                        Modifier.fillMaxWidth().heightIn(min = 40.dp)
                             .selectable(selected = code == current, onClick = { onPick(code) }, role = Role.RadioButton),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -384,7 +439,7 @@ private fun CurrencyDialog(current: String, onPick: (String) -> Unit, onDismiss:
 }
 
 @Composable
-private fun MoversCategoriesDialog(current: List<MoverCategory>, onSave: (List<MoverCategory>) -> Unit, onDismiss: () -> Unit) {
+internal fun MoversCategoriesDialog(current: List<MoverCategory>, onSave: (List<MoverCategory>) -> Unit, onDismiss: () -> Unit) {
     val picked = remember { mutableStateListOf<MoverCategory>().apply { addAll(current) } }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -400,7 +455,7 @@ private fun MoversCategoriesDialog(current: List<MoverCategory>, onSave: (List<M
                 MoverCategory.entries.forEach { category ->
                     val on = category in picked
                     Row(
-                        Modifier.fillMaxWidth().heightIn(min = 52.dp).toggleable(
+                        Modifier.fillMaxWidth().heightIn(min = 40.dp).toggleable(
                             value = on,
                             role = Role.Checkbox,
                             onValueChange = { if (it) picked.add(category) else picked.remove(category) },
@@ -438,7 +493,7 @@ private fun WatchColumnDialog(current: WatchColumn, onPick: (WatchColumn) -> Uni
                 )
                 WatchColumn.entries.forEach { column ->
                     Row(
-                        Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                        Modifier.fillMaxWidth().heightIn(min = 40.dp)
                             .selectable(selected = column == current, onClick = { onPick(column) }, role = Role.RadioButton),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -464,6 +519,77 @@ private fun watchColumnLabel(column: WatchColumn): Int = when (column) {
     WatchColumn.RANGE_52W -> R.string.watch_column_range
 }
 
+private fun formatQuietTime(minutes: Int): String {
+    val safe = minutes.mod(24 * 60)
+    return String.format(Locale.US, "%02d:%02d", safe / 60, safe % 60)
+}
+
+@Composable
+private fun QuietHourDialog(
+    title: String,
+    current: Int,
+    onPick: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val currentMinutes = current.mod(24 * 60)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                items((0..23).toList()) { hour ->
+                    val selected = currentMinutes == hour * 60
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 40.dp)
+                            .selectable(
+                                selected = selected,
+                                onClick = { onPick(hour * 60) },
+                                role = Role.RadioButton,
+                            ),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = selected, onClick = null)
+                        Spacer(Modifier.width(12.dp))
+                        Text(String.format(Locale.US, "%02d:00", hour), style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+    )
+}
+
+@Composable
+private fun AlertHistoryDialog(history: List<AlertHistoryEntry>, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.alert_history)) },
+        text = {
+            if (history.isEmpty()) {
+                Text(stringResource(R.string.alert_history_empty), style = MaterialTheme.typography.bodyMedium)
+            } else {
+                LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                    items(history) { entry ->
+                        val subject = if (entry.kind.isPortfolio) context.getString(R.string.portfolio) else displaySymbol(entry.symbol)
+                        val kind = alertKindLabel(entry.kind)
+                        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                            Text("$subject · $kind", style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(entry.firedAt)),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } },
+    )
+}
+
 @StringRes
 private fun refreshLabel(minutes: Int): Int = when (minutes) {
     RefreshSchedule.LIVE -> R.string.refresh_live
@@ -482,7 +608,7 @@ private fun moverCategoryLabel(category: MoverCategory): Int = when (category) {
 }
 
 private fun open(context: Context, url: String) {
-    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+    io.github.sebytzr16.stockwidget.core.SafeLinks.open(context, url)
 }
 
 /**

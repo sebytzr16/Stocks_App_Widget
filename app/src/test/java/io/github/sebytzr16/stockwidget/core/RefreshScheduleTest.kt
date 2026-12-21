@@ -80,4 +80,57 @@ class RefreshScheduleTest {
             RefreshSchedule.CHOICES,
         )
     }
+
+    @Test
+    fun failedRunsRetryTwiceBeforeContinuingOrFinishing() {
+        assertEquals(RefreshSchedule.Completion.RETRY, RefreshSchedule.completion(true, 0, true, RefreshSchedule.FIVE_MINUTES))
+        assertEquals(RefreshSchedule.Completion.RETRY, RefreshSchedule.completion(true, 1, true, RefreshSchedule.FIVE_MINUTES))
+        // A failed periodic run is retried by WorkManager too, then finishes normally.
+        assertEquals(RefreshSchedule.Completion.RETRY, RefreshSchedule.completion(true, 0, false, RefreshSchedule.THIRTY_MINUTES))
+        assertEquals(RefreshSchedule.Completion.DONE, RefreshSchedule.completion(true, 2, false, RefreshSchedule.THIRTY_MINUTES))
+        assertEquals(
+            RefreshSchedule.Completion.CONTINUE_CHAIN,
+            RefreshSchedule.completion(true, 2, true, RefreshSchedule.FIVE_MINUTES),
+        )
+        assertEquals(RefreshSchedule.Completion.DONE, RefreshSchedule.completion(true, 2, false, RefreshSchedule.FIVE_MINUTES))
+        // A chain run that is no longer the configured schedule does not keep itself alive.
+        assertEquals(RefreshSchedule.Completion.DONE, RefreshSchedule.completion(true, 2, true, RefreshSchedule.THIRTY_MINUTES))
+    }
+
+    @Test
+    fun successfulChainRunsContinueAndOtherRunsFinish() {
+        assertEquals(
+            RefreshSchedule.Completion.CONTINUE_CHAIN,
+            RefreshSchedule.completion(false, 0, true, RefreshSchedule.FIVE_MINUTES),
+        )
+        assertEquals(
+            RefreshSchedule.Completion.CONTINUE_CHAIN,
+            RefreshSchedule.completion(false, 0, true, RefreshSchedule.LIVE),
+        )
+        assertEquals(
+            RefreshSchedule.Completion.DONE,
+            RefreshSchedule.completion(false, 0, false, RefreshSchedule.THIRTY_MINUTES),
+        )
+        assertEquals(
+            RefreshSchedule.Completion.DONE,
+            RefreshSchedule.completion(false, 0, true, RefreshSchedule.THIRTY_MINUTES),
+        )
+    }
+
+    @Test
+    fun successorIsEnqueuedForChainRunsUnlessOneIsAlreadyActive() {
+        assertTrue(RefreshSchedule.schedulesSuccessor(chain = true))
+        assertFalse(RefreshSchedule.schedulesSuccessor(chain = false))
+
+        assertTrue(RefreshSchedule.successorNeeded(existingSuccessor = false, chain = true))
+        // A process that stopped after enqueueing must not schedule a duplicate on the rerun.
+        assertFalse(RefreshSchedule.successorNeeded(existingSuccessor = true, chain = true))
+        assertFalse(RefreshSchedule.successorNeeded(existingSuccessor = false, chain = false))
+    }
+
+    @Test
+    fun timeBudgetStaysBelowWorkManagersTenMinuteLimit() {
+        assertTrue(RefreshSchedule.RUN_BUDGET_MS > 0)
+        assertTrue(RefreshSchedule.RUN_BUDGET_MS < 10 * 60_000L)
+    }
 }

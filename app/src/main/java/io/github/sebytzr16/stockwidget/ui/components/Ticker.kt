@@ -1,6 +1,5 @@
 package io.github.sebytzr16.stockwidget.ui.components
 
-import android.provider.Settings
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -25,7 +24,6 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -137,16 +135,11 @@ fun <T> AutoTicker(
     itemWidthFraction: Float? = null,
     itemContent: @Composable (T) -> Unit,
 ) {
-    val context = LocalContext.current
     val density = LocalDensity.current.density
     val lifecycleOwner = LocalLifecycleOwner.current
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    val reducedMotion = remember(context) {
-        TickerMath.isReducedMotion(
-            Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f),
-        )
-    }
+    val reducedMotion = rememberReducedMotion()
     // The item keys, not the values: a price update must not re-measure (and briefly collapse)
     // the loop, but a different set of items may need a different copy count and a fresh scroll.
     val signature = remember(items) { items.map(key) }

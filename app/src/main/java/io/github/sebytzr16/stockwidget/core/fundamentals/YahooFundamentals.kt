@@ -5,8 +5,7 @@ import io.github.sebytzr16.stockwidget.core.provider.FundamentalsProvider
 import io.github.sebytzr16.stockwidget.core.provider.ProviderError
 import io.github.sebytzr16.stockwidget.core.provider.ProviderResult
 import io.github.sebytzr16.stockwidget.core.provider.YahooCrumb
-import org.json.JSONException
-import java.io.IOException
+import io.github.sebytzr16.stockwidget.core.provider.providerRequest
 
 /**
  * Fundamentals from Yahoo's v10 quoteSummary, over the shared [YahooClient] so the rate-limit
@@ -19,12 +18,12 @@ class YahooFundamentals internal constructor(
     private val now: () -> Long = System::currentTimeMillis,
 ) : FundamentalsProvider<Fundamentals> {
 
-    override suspend fun fundamentals(symbol: String): ProviderResult<Fundamentals> = try {
+    override suspend fun fundamentals(symbol: String): ProviderResult<Fundamentals> = providerRequest {
         val credentials = crumb.credentials()
-            ?: return ProviderResult.Failure(ProviderError.Unavailable)
+            ?: return@providerRequest ProviderResult.Failure(ProviderError.Unavailable)
         var response = client.quoteSummary(symbol, QuoteSummaryParser.MODULES, credentials.cookie, credentials.crumb)
         if (response.code == 401 || response.code == 403) {
-            val fresh = crumb.refresh() ?: return ProviderResult.Failure(ProviderError.Unavailable)
+            val fresh = crumb.refresh() ?: return@providerRequest ProviderResult.Failure(ProviderError.Unavailable)
             response = client.quoteSummary(symbol, QuoteSummaryParser.MODULES, fresh.cookie, fresh.crumb)
         }
         when {
@@ -34,17 +33,9 @@ class YahooFundamentals internal constructor(
             response.code !in 200..299 -> ProviderResult.Failure(ProviderError.Unavailable)
             else -> {
                 val parsed = QuoteSummaryParser.parse(response.body, symbol, now())
-                    ?: return ProviderResult.Failure(ProviderError.Parse)
+                    ?: return@providerRequest ProviderResult.Failure(ProviderError.Parse)
                 ProviderResult.Success(parsed)
             }
         }
-    } catch (e: YahooClient.RateLimited) {
-        ProviderResult.Failure(ProviderError.RateLimited(e.retryAfterMs))
-    } catch (_: YahooClient.NotFound) {
-        ProviderResult.Failure(ProviderError.NotFound)
-    } catch (_: JSONException) {
-        ProviderResult.Failure(ProviderError.Parse)
-    } catch (_: IOException) {
-        ProviderResult.Failure(ProviderError.Network)
     }
 }

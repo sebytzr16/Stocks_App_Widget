@@ -8,7 +8,7 @@
 
     <application
         android:name=".StockApp"
-        android:allowBackup="true"
+        android:allowBackup="@bool/allow_backup"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:enableOnBackInvokedCallback="true"
         android:fullBackupContent="@xml/backup_rules"
@@ -35,6 +35,12 @@
                 <data
                     android:host="symbol"
                     android:scheme="stockwidget" />
+            </intent-filter>
+            <!-- Text shared from another app opens a ticker found in it. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
 
