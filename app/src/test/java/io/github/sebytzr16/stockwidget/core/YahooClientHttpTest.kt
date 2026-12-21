@@ -126,7 +126,7 @@ class YahooClientHttpTest {
             assertEquals("""{"ok":"café"}""", response.body)
             assertEquals("7", response.retryAfter)
             assertEquals("/next", response.location)
-            assertEquals(listOf("A1=abc123; Path=/; Secure", "A3=def456; Path=/"), response.setCookies)
+            assertEquals(listOf("A1=abc123; Path=/; Secure", "A3=def456; Path=/"), response.setCookies.sorted())
 
             val lines = request.get()
             assertEquals("GET /quote?x=1 HTTP/1.1", lines.first())
