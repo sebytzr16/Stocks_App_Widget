@@ -56,6 +56,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.sebytzr16.stockwidget.BuildConfig
 import io.github.sebytzr16.stockwidget.R
 import io.github.sebytzr16.stockwidget.core.AlertHistoryEntry
+import io.github.sebytzr16.stockwidget.core.ChangeDisplay
 import io.github.sebytzr16.stockwidget.core.Currencies
 import io.github.sebytzr16.stockwidget.core.IndexTickerSpeed
 import io.github.sebytzr16.stockwidget.core.Indices
@@ -186,6 +187,20 @@ fun SettingsScreen(
                         stringResource(watchColumnLabel(s.watchColumn)),
                         onClick = { dialog = "watchColumn" },
                     )
+                    RowDivider()
+                    Column(Modifier.padding(16.dp)) {
+                        Text(stringResource(R.string.change_display_title), style = MaterialTheme.typography.bodyLarge)
+                        Segmented(
+                            options = listOf(
+                                ChangeDisplay.BOTH to stringResource(R.string.change_display_both),
+                                ChangeDisplay.PERCENT to stringResource(R.string.change_display_percent),
+                                ChangeDisplay.AMOUNT to stringResource(R.string.change_display_amount),
+                            ),
+                            selected = s.changeDisplay,
+                            onSelect = { mode -> update { it.copy(changeDisplay = mode) } },
+                            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                        )
+                    }
                     RowDivider()
                     ValueRow(
                         stringResource(R.string.converter_title),

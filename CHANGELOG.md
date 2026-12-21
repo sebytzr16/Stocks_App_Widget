@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.2.1 — 2026-12-21
+
+- Home: watchlist rows appear right away, with no blank gaps on first open or fast scrolling.
+- New setting: price change under each row shows the amount, the percent, or both.
+- Selector controls in Settings and Heatmap: the selected fill now sits inside the outline.
+- Tighter footer spacing above the movers bar, a fully visible chart end dot, and centred ripples on movers bar icons.
+
 ## 2.2.0 — 2026-12-20
 
 - Live prices: faster quote refresh within Yahoo's limits, prices update in place, and a market open/close countdown.

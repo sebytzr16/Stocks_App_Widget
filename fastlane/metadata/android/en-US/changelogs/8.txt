@@ -1,0 +1,1 @@
+Rows appear instantly on Home, no blank gaps when scrolling. New setting: show price change as amount, percent, or both. Fixed selector fill in Settings and Heatmap, chart end dot, footer spacing and movers bar ripples.

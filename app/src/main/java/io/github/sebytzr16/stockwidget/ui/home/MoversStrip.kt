@@ -167,6 +167,11 @@ private fun MoversHeader(
         animationSpec = Motion.gentle(reduced),
         label = "moversSwitchRotation",
     )
+    // The final target reaches the screen edge: shift the row so the info circle lines up with the
+    // ticker inset, with every icon centred in its own ripple.
+    val actionWidth = 48.dp
+    val infoSize = 13.dp
+    val endShift = actionWidth / 2 - HomeGutter - infoSize * (10f / 24f)
     val heading = if (label.isEmpty()) stringResource(R.string.movers_title) else label
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -192,23 +197,22 @@ private fun MoversHeader(
         }
         // The final target reaches the screen edge. Align the visible circle (20 of the
         // vector's 24 units) with the ticker inset, including in RTL layouts.
-        val actionWidth = 48.dp
-        val infoSize = 13.dp
-        val endShift = actionWidth / 2 - HomeGutter - infoSize * (10f / 24f)
         val action = Modifier.size(actionWidth, 24.dp).minimumInteractiveComponentSize()
-        if (canCycle) IconButton(onClick = onCycle, modifier = action) {
-            AppIcon(
-                R.drawable.ic_swap_horiz,
-                switchDescription,
-                Modifier.offset(x = endShift + 6.dp).size(17.dp).graphicsLayer { rotationZ = rotation },
-                tint = LocalPalette.current.text3,
-            )
-        }
-        IconButton(onClick = onChoose, modifier = action) {
-            AppIcon(R.drawable.ic_arrow_down, stringResource(R.string.movers_categories), Modifier.offset(x = endShift + 3.dp).size(17.dp), tint = LocalPalette.current.text3)
-        }
-        IconButton(onClick = onInfo, modifier = action) {
-            AppIcon(R.drawable.ic_info, stringResource(R.string.movers_disclaimer), Modifier.offset(x = endShift).size(infoSize), tint = LocalPalette.current.text3)
+        Row(Modifier.offset(x = endShift), verticalAlignment = Alignment.CenterVertically) {
+            if (canCycle) IconButton(onClick = onCycle, modifier = action) {
+                AppIcon(
+                    R.drawable.ic_swap_horiz,
+                    switchDescription,
+                    Modifier.size(17.dp).graphicsLayer { rotationZ = rotation },
+                    tint = LocalPalette.current.text3,
+                )
+            }
+            IconButton(onClick = onChoose, modifier = action) {
+                AppIcon(R.drawable.ic_arrow_down, stringResource(R.string.movers_categories), Modifier.size(17.dp), tint = LocalPalette.current.text3)
+            }
+            IconButton(onClick = onInfo, modifier = action) {
+                AppIcon(R.drawable.ic_info, stringResource(R.string.movers_disclaimer), Modifier.size(infoSize), tint = LocalPalette.current.text3)
+            }
         }
     }
 }

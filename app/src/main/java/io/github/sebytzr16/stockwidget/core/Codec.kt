@@ -500,6 +500,7 @@ object Codec {
         .put("home", s.homeCurrency)
         .put("sort", s.sort.name)
         .put("watchColumn", s.watchColumn.name)
+        .put("changeDisplay", s.changeDisplay.name)
         .put("indices", JSONArray().apply { s.indices.forEach { put(it) } })
         .put("ticker", s.indexTickerEnabled)
         .put("tickerSpeed", s.indexTickerSpeed.name)
@@ -539,6 +540,7 @@ object Codec {
             sort = enumOr(o.optString("sort"), d.sort),
             // Files written before the setting existed show the original day change.
             watchColumn = enumOr(o.optString("watchColumn"), d.watchColumn),
+            changeDisplay = enumOr(o.optString("changeDisplay"), d.changeDisplay),
             indices = if (indices == null) d.indices
             else (0 until indices.length()).mapNotNull { indices.optString(it).takeIf { s -> s.isNotBlank() } }
                 .distinct(),

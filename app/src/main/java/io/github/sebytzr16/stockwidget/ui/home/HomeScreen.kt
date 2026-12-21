@@ -106,6 +106,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.sebytzr16.stockwidget.R
+import io.github.sebytzr16.stockwidget.core.ChangeDisplay
 import io.github.sebytzr16.stockwidget.core.Fmt
 import io.github.sebytzr16.stockwidget.core.IndexTickerSpeed
 import io.github.sebytzr16.stockwidget.core.Indices
@@ -219,7 +220,7 @@ fun HomeScreen(
                 onRefresh = vm::refresh,
                 modifier = Modifier.padding(padding).fillMaxSize(),
             ) {
-                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 0.dp)) {
                     item(key = "search") { SearchButton(onSearch) }
                     if (ui.indices.isNotEmpty()) item(key = "indices") {
                         IndicesStrip(ui.indices, ui.indexTickerEnabled, ui.indexTickerSpeed, onOpen)
@@ -248,12 +249,12 @@ fun HomeScreen(
                         }
                     }
                     if (ui.rows.isEmpty()) item(key = "empty") { EmptyList(onAdd = vm::add) }
-                    itemsIndexed(ui.rows, key = { _, row -> row.symbol }) { index, row ->
+                    itemsIndexed(ui.rows, key = { _, row -> row.symbol }) { _, row ->
                         StockCard(
                             row = row,
                             selected = row.symbol == selected,
                             onClick = { onOpen(row.symbol) },
-                            modifier = Modifier.animateItem().appearOnce(index).padding(horizontal = HomeGutter, vertical = 4.dp),
+                            modifier = Modifier.animateItem(fadeInSpec = null).padding(horizontal = HomeGutter, vertical = 4.dp),
                         )
                     }
                     item(key = "footer") { Footer(ui) }
@@ -616,8 +617,9 @@ private fun HomeChart(series: List<Double>, up: Boolean, modifier: Modifier) {
             clipRect(right = size.width * reveal.value) { this@drawWithContent.drawContent() }
         },
     ) {
-        Sparkline(series, up, Modifier.fillMaxSize())
-        Canvas(Modifier.fillMaxSize()) {
+        // Inset so the end dot (radius 1.4 x stroke) is not clipped by the chart bounds.
+        Sparkline(series, up, Modifier.fillMaxSize().padding(end = 4.dp))
+        Canvas(Modifier.fillMaxSize().padding(end = 4.dp)) {
             val low = series.minOrNull() ?: return@Canvas
             val high = series.maxOrNull() ?: return@Canvas
             if (series.size < 2 || high - low < 1e-12) return@Canvas
@@ -749,7 +751,7 @@ fun StockCard(row: StockRow, selected: Boolean, onClick: () -> Unit, modifier: M
                     if (row.hasPrice) {
                         val sec = row.secondary
                         val pill = row.changePercent.isNotEmpty()
-                        if (pill) DayChangePill(row.changeAmount, row.changePercent, row.up)
+                        if (pill) DayChangePill(row.changeAmount, row.changePercent, row.up, row.changeDisplay)
                         // The day change is the pill; only another chosen column adds its own line.
                         if (pill && sec?.up != null) {
                             // Shown by the pill above.
@@ -792,16 +794,24 @@ fun StockCard(row: StockRow, selected: Boolean, onClick: () -> Unit, modifier: M
 
 /** Today's move: the amount as plain text, then the percent in a pill tinted with the trend colour. */
 @Composable
-private fun DayChangePill(amount: String, percent: String, up: Boolean) {
+private fun DayChangePill(
+    amount: String,
+    percent: String,
+    up: Boolean,
+    display: ChangeDisplay,
+) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        AnimatedNumber(
-            amount,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false),
-        )
-        TrendPercentPill(percent, up)
+        if (display != ChangeDisplay.PERCENT && amount.isNotEmpty()) {
+            AnimatedNumber(
+                amount,
+                style = MaterialTheme.typography.labelMedium,
+                // Alone, the amount carries the trend colour the pill would have given.
+                color = if (display == ChangeDisplay.AMOUNT) trendColor(up) else MaterialTheme.colorScheme.onSurfaceVariant,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+        }
+        if (display != ChangeDisplay.AMOUNT) TrendPercentPill(percent, up)
     }
 }
 
@@ -874,7 +884,7 @@ private fun Footer(ui: HomeUi) {
         style = MaterialTheme.typography.labelSmall,
         color = LocalPalette.current.text3,
         textAlign = TextAlign.Center,
-        modifier = Modifier.fillMaxWidth().padding(16.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
     )
 }
 

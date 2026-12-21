@@ -5,6 +5,7 @@ import android.text.format.DateUtils
 import androidx.annotation.StringRes
 import io.github.sebytzr16.stockwidget.R
 import io.github.sebytzr16.stockwidget.core.AlertKind
+import io.github.sebytzr16.stockwidget.core.ChangeDisplay
 import io.github.sebytzr16.stockwidget.core.Countdown
 import io.github.sebytzr16.stockwidget.core.Currencies
 import io.github.sebytzr16.stockwidget.core.DataStatus
@@ -72,6 +73,7 @@ data class StockRow(
     val changeAmount: String = "",
     /** Today's change as a signed percent, e.g. "+2.75%"; empty while unknown. */
     val changePercent: String = "",
+    val changeDisplay: ChangeDisplay = ChangeDisplay.BOTH,
 )
 
 /** A row in edit mode: no prices, so a refresh never disturbs a drag in progress. */
@@ -358,7 +360,18 @@ object Ui {
         val settings = u.settings
         val listed = u.activeWatchItems()
         val rows = sorted(u, m).map {
-            row(context, it, m.quotes[it.symbol], u.holdings[it.symbol], settings.extendedHours, settings.privacyMask, now, settings.watchColumn, m.fundamentals[it.symbol])
+            row(
+                context,
+                it,
+                m.quotes[it.symbol],
+                u.holdings[it.symbol],
+                settings.extendedHours,
+                settings.privacyMask,
+                now,
+                settings.watchColumn,
+                m.fundamentals[it.symbol],
+                settings.changeDisplay,
+            )
         }
         val editRows = (listed.filter { it.pinned } + listed.filterNot { it.pinned })
             .map { EditItem(it.symbol, displaySymbol(it.symbol), it.name, it.pinned) }
@@ -584,6 +597,7 @@ object Ui {
         now: Long,
         column: WatchColumn,
         fundamentals: Fundamentals?,
+        changeDisplay: ChangeDisplay = ChangeDisplay.BOTH,
     ): StockRow {
         val has = q != null && q.hasPrice
         val ext = if (has && extHours) ext(context, q!!, now, true, detailed = false) else null
@@ -599,6 +613,7 @@ object Ui {
             change = if (has) Fmt.quoteChange(q!!) else Fmt.UNAVAILABLE,
             changeAmount = if (has) Fmt.signedPrice(q!!.change, q.currency, Fmt.priceDecimals(q.price, q.priceHint)) else "",
             changePercent = if (has) Fmt.percent(q!!.changePercent) else "",
+            changeDisplay = changeDisplay,
             up = q?.isUp ?: true,
             secondary = if (has) WatchColumns.secondary(column, q, fundamentals)?.let { sec ->
                 // The day change is self-explanatory; the other columns carry a short label.

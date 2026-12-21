@@ -40,11 +40,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -204,7 +208,23 @@ fun <T> Segmented(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> 
             val visualIndex = if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl) {
                 options.lastIndex - position
             } else position
-            drawRect(fill, Offset(visualIndex * slot, 0f), Size(slot, size.height))
+            // Inset by the segment border so the fill sits inside the outline, never over it.
+            // The row is taller than the outlined buttons (48dp touch target vs 40dp buttons),
+            // so centre the fill on the buttons' height, not the row's.
+            val inset = 1.dp.toPx()
+            val buttonHeight = minOf(size.height, 40.dp.toPx())
+            val top = (size.height - buttonHeight) / 2f + inset
+            val bottom = top + buttonHeight - 2 * inset
+            val inner = RoundRect(
+                left = inset,
+                top = top,
+                right = size.width - inset,
+                bottom = bottom,
+                cornerRadius = CornerRadius((bottom - top) / 2f),
+            )
+            clipPath(Path().apply { addRoundRect(inner) }) {
+                drawRect(fill, Offset(visualIndex * slot, 0f), Size(slot, size.height))
+            }
         },
     ) {
         options.forEachIndexed { i, (value, label) ->

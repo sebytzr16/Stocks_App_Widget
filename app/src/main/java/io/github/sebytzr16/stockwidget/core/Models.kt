@@ -311,6 +311,9 @@ enum class SortMode { CUSTOM, NAME, CHANGE, PRICE, VALUE }
 /** The secondary figure shown under the price on each home watchlist row. */
 enum class WatchColumn { DAY_CHANGE, MARKET_CAP, PE, DIVIDEND_YIELD, VOLUME, RANGE_52W }
 
+/** What the day-change pill under each watchlist price shows: amount and percent, or just one. */
+enum class ChangeDisplay { BOTH, PERCENT, AMOUNT }
+
 /** How fast the market ticker strips scroll, in device-independent pixels per second. */
 enum class IndexTickerSpeed(val dpPerSecond: Float) {
     SLOW(12f),
@@ -334,6 +337,8 @@ data class Settings(
     val sort: SortMode = SortMode.CUSTOM,
     /** The secondary metric under each home row's price; [WatchColumn.DAY_CHANGE] is the original. */
     val watchColumn: WatchColumn = WatchColumn.DAY_CHANGE,
+    /** Whether a watchlist row shows the day change as amount, percent or both. */
+    val changeDisplay: ChangeDisplay = ChangeDisplay.BOTH,
     /** The index cards above the list, in the user's order; see [Settings.DEFAULT_INDICES]. */
     val indices: List<String> = DEFAULT_INDICES,
     /** Automatically scrolls the index cards and news watchlist chips. */

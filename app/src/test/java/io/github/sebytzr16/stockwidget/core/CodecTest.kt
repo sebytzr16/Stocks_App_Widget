@@ -384,6 +384,16 @@ class CodecTest {
     }
 
     @Test
+    fun changeDisplayRoundTripsAndOlderFilesDefaultToBoth() {
+        assertEquals(ChangeDisplay.BOTH, Codec.decodeUser("""{"items":[]}""").settings.changeDisplay)
+        assertEquals(ChangeDisplay.BOTH, Codec.decodeUser("""{"settings":{"changeDisplay":"GONE"}}""").settings.changeDisplay)
+        ChangeDisplay.entries.forEach { mode ->
+            val decoded = Codec.decodeUser(Codec.encodeUser(UserData(settings = Settings(changeDisplay = mode)))).settings
+            assertEquals(mode, decoded.changeDisplay)
+        }
+    }
+
+    @Test
     fun refreshIntervalFromOlderAndNewerFilesDecodes() {
         fun every(json: String) = Codec.decodeUser(json).settings.refreshMinutes
         // Values written by older builds keep their meaning.

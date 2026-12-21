@@ -1375,6 +1375,10 @@
     <string name="detail_live">Live · %1$s</string>
 
     <!-- Watchlist secondary column -->
+    <string name="change_display_title">Price change shows</string>
+    <string name="change_display_both">Both</string>
+    <string name="change_display_percent">Percent</string>
+    <string name="change_display_amount">Amount</string>
     <string name="watch_column_title">Row metric</string>
     <string name="watch_column_hint">Shown below each watchlist price. A dash means no cached value.</string>
     <string name="watch_column_day_change">Day change</string>
