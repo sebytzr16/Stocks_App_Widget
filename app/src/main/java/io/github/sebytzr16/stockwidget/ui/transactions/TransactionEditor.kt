@@ -30,6 +30,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import io.github.sebytzr16.stockwidget.ui.components.rememberAppHaptics
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -72,6 +73,7 @@ fun TransactionEditor(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    val haptics = rememberAppHaptics()
     val locale = rememberLocale()
     val key = initial?.id ?: "new"
     val initialType = initial?.type?.takeIf { it in EDITOR_TYPES } ?: TransactionType.BUY
@@ -126,7 +128,7 @@ fun TransactionEditor(
         ) {
             Text(
                 stringResource(if (initial == null) R.string.transaction_new else R.string.transaction_edit),
-                style = MaterialTheme.typography.headlineSmall,
+                style = MaterialTheme.typography.titleMedium,
             )
             Text(
                 stringResource(R.string.transaction_editor_hint),
@@ -150,7 +152,10 @@ fun TransactionEditor(
                 EDITOR_TYPES.forEach { option ->
                     FilterChip(
                         selected = option == type,
-                        onClick = { type = option },
+                        onClick = {
+                            haptics.tick()
+                            type = option
+                        },
                         label = { Text(typeLabel(option)) },
                     )
                 }
@@ -159,12 +164,12 @@ fun TransactionEditor(
                 TextButton(onClick = {
                     pickDate(context, tradeTime) { tradeTime = it }
                 }) {
-                    Text(stringResource(R.string.transaction_date_value, formatDate(tradeTime)))
+                    Text(stringResource(R.string.transaction_date_value, formatDate(tradeTime)), style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
                 }
                 TextButton(onClick = {
                     pickTime(context, tradeTime) { tradeTime = it }
                 }) {
-                    Text(stringResource(R.string.transaction_time_value, formatTime(tradeTime)))
+                    Text(stringResource(R.string.transaction_time_value, formatTime(tradeTime)), style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"))
                 }
             }
             OutlinedTextField(
@@ -253,7 +258,7 @@ fun TransactionEditor(
                                 Fmt.plainDecimal(preview.quantity, locale),
                                 Fmt.money(preview.averageCost.toDouble(), preview.currency.ifBlank { currency }),
                             ),
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                         )
                     }
                 }
@@ -272,7 +277,10 @@ fun TransactionEditor(
             ) {
                 TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
                 Button(
-                    onClick = { onSave(draft) },
+                    onClick = {
+                        haptics.confirm()
+                        onSave(draft)
+                    },
                     enabled = valid,
                     modifier = Modifier.padding(start = 8.dp),
                 ) { Text(stringResource(R.string.save)) }

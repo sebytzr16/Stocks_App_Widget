@@ -3,11 +3,29 @@ package io.github.sebytzr16.stockwidget.ui.home
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.foundation.lazy.itemsIndexed
+import io.github.sebytzr16.stockwidget.ui.components.appearOnce
+import io.github.sebytzr16.stockwidget.ui.components.pressScale
+import io.github.sebytzr16.stockwidget.ui.components.rememberAppHaptics
+import io.github.sebytzr16.stockwidget.ui.components.rememberReducedMotion
+import io.github.sebytzr16.stockwidget.ui.theme.Motion
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -31,7 +49,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -58,9 +75,11 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.toMutableStateList
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -71,11 +90,14 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
@@ -98,10 +120,11 @@ import io.github.sebytzr16.stockwidget.ui.StockRow
 import io.github.sebytzr16.stockwidget.ui.components.AnimatedNumber
 import io.github.sebytzr16.stockwidget.ui.components.AppIcon
 import io.github.sebytzr16.stockwidget.ui.components.AutoTicker
-import io.github.sebytzr16.stockwidget.ui.components.InsightBar
 import io.github.sebytzr16.stockwidget.ui.components.Sparkline
 import io.github.sebytzr16.stockwidget.ui.components.TickerHeight
-import io.github.sebytzr16.stockwidget.ui.components.marketDotColor
+import io.github.sebytzr16.stockwidget.ui.components.TrendPercentPill
+import io.github.sebytzr16.stockwidget.ui.HomeMarket
+import kotlinx.coroutines.delay
 import io.github.sebytzr16.stockwidget.ui.components.priceFlashBackground
 import io.github.sebytzr16.stockwidget.ui.components.rememberPriceFlash
 import io.github.sebytzr16.stockwidget.ui.components.trendColor
@@ -117,6 +140,8 @@ val SUGGESTIONS = listOf(
     SearchResult("NVDA", "NVIDIA Corporation", "NASDAQ", "EQUITY"),
     SearchResult("BTC-USD", "Bitcoin", "Crypto", "CRYPTOCURRENCY"),
 )
+
+internal val HomeGutter = 12.dp
 
 @StringRes
 fun sortLabel(mode: SortMode): Int = when (mode) {
@@ -209,7 +234,7 @@ fun HomeScreen(
                         }
                     } ?: ui.portfolioWarning?.let { warning ->
                             item(key = "portfolio-warning") {
-                                Text(warning, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.labelSmall)
+                                Text(warning, Modifier.padding(horizontal = HomeGutter), style = MaterialTheme.typography.labelSmall)
                             }
                         }
                     item(key = "header") {
@@ -222,12 +247,12 @@ fun HomeScreen(
                         }
                     }
                     if (ui.rows.isEmpty()) item(key = "empty") { EmptyList(onAdd = vm::add) }
-                    items(ui.rows, key = { it.symbol }) { row ->
+                    itemsIndexed(ui.rows, key = { _, row -> row.symbol }) { index, row ->
                         StockCard(
                             row = row,
                             selected = row.symbol == selected,
                             onClick = { onOpen(row.symbol) },
-                            modifier = Modifier.animateItem().padding(horizontal = 16.dp, vertical = 4.dp),
+                            modifier = Modifier.animateItem().appearOnce(index).padding(horizontal = HomeGutter, vertical = 4.dp),
                         )
                     }
                     item(key = "footer") { Footer(ui) }
@@ -248,50 +273,97 @@ private fun HomeHeader(
     onPortfolio: () -> Unit,
     onHeatmap: () -> Unit,
 ) {
-    val dot = marketDotColor(ui.statusPhase)
-    Row(
-        Modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(stringResource(R.string.title_stocks), style = MaterialTheme.typography.headlineMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            ui.status?.let { status ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(7.dp).clip(CircleShape).background(dot))
-                    Spacer(Modifier.width(6.dp))
-                    Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+    Box(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 16.dp, end = 8.dp, bottom = 4.dp)) {
+        Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+            // Reserve the four action targets for the title only. The countdown can use the full width.
+            Text(
+                stringResource(R.string.title_stocks), modifier = Modifier.padding(end = 48.dp * 4),
+                style = MaterialTheme.typography.headlineMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            if (ui.markets.isNotEmpty()) MarketRotation(ui.markets)
+        }
+        Row(Modifier.align(Alignment.TopEnd).padding(top = 4.dp)) {
+            IconButton(onClick = onPortfolio) {
+                AppIcon(R.drawable.ic_wallet, stringResource(R.string.portfolio))
             }
-            // How far the regular session has run; shown only while it trades.
-            ui.statusProgress?.let { progress ->
-                LinearProgressIndicator(
-                    progress = { progress },
-                    modifier = Modifier.padding(top = 4.dp).fillMaxWidth(0.6f).height(2.dp),
-                    color = MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                    strokeCap = StrokeCap.Round,
-                    gapSize = 0.dp,
-                    drawStopIndicator = {},
-                )
+            IconButton(onClick = onFeed) {
+                AppIcon(R.drawable.ic_news, stringResource(R.string.news_feed))
+            }
+            IconButton(onClick = onHeatmap) {
+                AppIcon(R.drawable.ic_heatmap, stringResource(R.string.heatmap_title))
+            }
+            IconButton(onClick = onSettings) { AppIcon(R.drawable.ic_settings, stringResource(R.string.settings)) }
+        }
+    }
+}
+
+@Composable
+private fun MarketRotation(markets: List<HomeMarket>) {
+    val reduced = rememberReducedMotion()
+    val rotate = !reduced && markets.size > 1
+    // Countdown ticks update the text in place without restarting the four-second clock.
+    var index by remember(markets.size, rotate) { mutableStateOf(0) }
+    if (rotate) {
+        LaunchedEffect(markets.size) {
+            while (true) {
+                delay(4_000L)
+                index = (index + 1) % markets.size
             }
         }
-        IconButton(onClick = onPortfolio) {
-            AppIcon(R.drawable.ic_wallet, stringResource(R.string.portfolio))
+    }
+    val style = MaterialTheme.typography.labelSmall
+    val lineHeight = with(LocalDensity.current) { style.lineHeight.toDp() }
+    val slot = Modifier.fillMaxWidth().height(lineHeight + 2.dp).clipToBounds()
+    if (rotate) {
+        AnimatedContent(
+            targetState = markets[index],
+            contentKey = { it.key },
+            modifier = slot,
+            transitionSpec = {
+                val enter = fadeIn(Motion.tween(Motion.Medium, Motion.EmphasizedDecelerate)) +
+                    slideInVertically(Motion.tween(Motion.Medium, Motion.EmphasizedDecelerate)) { it / 2 }
+                val exit = fadeOut(Motion.tween(Motion.Short, Motion.Standard)) +
+                    slideOutVertically(Motion.tween(Motion.Short, Motion.Standard)) { -it / 2 }
+                (enter togetherWith exit) using null
+            },
+            label = "marketRotation",
+        ) { market -> MarketLine(market) }
+    } else {
+        Box(slot) { MarketLine(markets.first()) }
+    }
+}
+
+@Composable
+private fun MarketLine(market: HomeMarket) {
+    val dot = trendColor(market.open)
+    Column(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(6.dp).clip(CircleShape).background(dot))
+            Spacer(Modifier.width(4.dp))
+            Text(
+                market.text, style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
         }
-        IconButton(onClick = onFeed) {
-            AppIcon(R.drawable.ic_news, stringResource(R.string.news_feed))
+        market.progress?.let { progress ->
+            LinearProgressIndicator(
+                progress = { progress },
+                modifier = Modifier.fillMaxWidth(0.6f).height(2.dp),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                strokeCap = StrokeCap.Round,
+                gapSize = 0.dp,
+                drawStopIndicator = {},
+            )
         }
-        IconButton(onClick = onHeatmap) {
-            AppIcon(R.drawable.ic_heatmap, stringResource(R.string.heatmap_title))
-        }
-        IconButton(onClick = onSettings) { AppIcon(R.drawable.ic_settings, stringResource(R.string.settings)) }
     }
 }
 
 @Composable
 private fun EditHeader(onDone: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 4.dp),
+        Modifier.fillMaxWidth().statusBarsPadding().padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
@@ -309,7 +381,7 @@ private fun SearchButton(onClick: () -> Unit) {
         onClick = onClick,
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = HomeGutter, vertical = 8.dp),
     ) {
         Row(Modifier.height(50.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             AppIcon(R.drawable.ic_search, null, Modifier.size(20.dp), tint = hint)
@@ -326,6 +398,7 @@ internal fun IndicesStrip(
     speed: IndexTickerSpeed,
     onOpen: (String) -> Unit,
     modifier: Modifier = Modifier,
+    selectedSymbols: Set<String>? = null,
 ) {
     AutoTicker(
         items = chips,
@@ -334,66 +407,49 @@ internal fun IndicesStrip(
         enabled = autoScroll,
         onItemClick = { onOpen(it.symbol) },
         modifier = modifier.fillMaxWidth(),
-        height = TickerHeight + 8.dp,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-        itemWidthFraction = 0.46f,
-    ) { chip -> IndexCard(chip) }
+        height = if (selectedSymbols == null) TickerHeight + 8.dp else TickerHeight,
+        contentPadding = PaddingValues(horizontal = HomeGutter, vertical = if (selectedSymbols == null) 4.dp else 0.dp),
+        itemWidthFraction = if (selectedSymbols == null) 0.46f else null,
+    ) { chip -> IndexCard(chip, selectedSymbols?.contains(chip.symbol)) }
 }
 
 @Composable
-private fun IndexCard(c: IndexChip) {
+private fun IndexCard(c: IndexChip, filterSelected: Boolean?) {
     val palette = LocalPalette.current
-    val flash = rememberPriceFlash(c.priceValue, c.symbol)
     var showHolidayHint by remember { mutableStateOf(false) }
     // Tinted like the stock cards: green when the index is up today, red when down, neutral
     // while the quote is still missing.
     Surface(
-        border = blackCardBorder(),
+        border = if (filterSelected == true) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else blackCardBorder(),
         shape = RoundedCornerShape(16.dp),
         color = when {
             !c.hasPrice -> MaterialTheme.colorScheme.surfaceContainer
             c.up -> palette.upTint
             else -> palette.downTint
         },
-        modifier = Modifier.fillMaxWidth().fillMaxHeight(),
+        // AutoTicker keeps the full 48dp clickable height around a content-sized 32dp chip.
+        modifier = if (filterSelected == null) Modifier.fillMaxSize() else {
+            Modifier.padding(vertical = 8.dp).height(32.dp).semantics { selected = filterSelected }
+        },
     ) {
-        Column(Modifier.fillMaxWidth().fillMaxHeight().padding(horizontal = 10.dp, vertical = 5.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(c.name, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                if (c.holidayHint) {
-                    AppIcon(
-                        R.drawable.ic_info,
-                        stringResource(R.string.holiday_calendar_missing),
-                        Modifier.padding(start = 4.dp).size(16.dp).clickable(role = Role.Button) {
-                            showHolidayHint = true
-                        },
-                    )
-                }
-            }
-            Spacer(Modifier.weight(1f))
-            Row(verticalAlignment = Alignment.Bottom) {
-                AnimatedNumber(
-                    c.value,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.priceFlashBackground(flash, 6.dp),
+        if (filterSelected != null) {
+            Row(
+                Modifier.padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    c.name, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface, maxLines = 1,
                 )
-                Spacer(Modifier.width(4.dp))
                 AnimatedNumber(
-                    c.change,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Medium,
+                    c.change, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium,
                     color = if (c.hasPrice) trendColor(c.up) else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Spacer(Modifier.width(6.dp))
-                // No intraday series yet: leave the slot empty instead of drawing a flat line.
-                // The line fills the rest of the card, so its last point sits at the right edge.
-                if (c.spark.size >= 2) {
-                    Sparkline(c.spark, c.up, Modifier.weight(1f).height(18.dp))
-                } else {
-                    Spacer(Modifier.weight(1f).height(18.dp))
-                }
+            }
+        } else {
+            IndexCardContent(c, Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 5.dp)) {
+                showHolidayHint = true
             }
         }
     }
@@ -410,16 +466,63 @@ private fun IndexCard(c: IndexChip) {
 }
 
 @Composable
+private fun IndexCardContent(c: IndexChip, modifier: Modifier, onHolidayHint: () -> Unit) {
+    val flash = rememberPriceFlash(c.priceValue, c.symbol)
+    Column(modifier) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(c.name, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            if (c.holidayHint) {
+                AppIcon(
+                    R.drawable.ic_info,
+                    stringResource(R.string.holiday_calendar_missing),
+                    Modifier.padding(start = 4.dp).size(16.dp).clickable(role = Role.Button) {
+                        onHolidayHint()
+                    },
+                )
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            AnimatedNumber(
+                c.value,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.priceFlashBackground(flash, 6.dp),
+            )
+            Spacer(Modifier.width(4.dp))
+            AnimatedNumber(
+                c.change,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Medium,
+                color = if (c.hasPrice) trendColor(c.up) else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (c.spark.size >= 2) {
+                Spacer(Modifier.width(6.dp))
+                Sparkline(c.spark, c.up, Modifier.weight(1f).height(18.dp))
+            }
+        }
+    }
+}
+
+@Composable
 private fun PortfolioCard(p: PortfolioUi, privacyMask: Boolean, onTogglePrivacy: () -> Unit, onClick: () -> Unit) {
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     val text3 = LocalPalette.current.text3
     val totalFlash = rememberPriceFlash(p.totalValue.takeUnless { privacyMask }, p.currency to privacyMask)
+    val interaction = remember { MutableInteractionSource() }
+    val haptics = rememberAppHaptics()
     Surface(
-        onClick = onClick,
+        onClick = { haptics.tap(); onClick() },
+        interactionSource = interaction,
         border = blackCardBorder(),
         shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = HomeGutter, vertical = 8.dp)
+            .appearOnce(0).pressScale(interaction),
     ) {
         Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -433,7 +536,7 @@ private fun PortfolioCard(p: PortfolioUi, privacyMask: Boolean, onTogglePrivacy:
                     color = text3,
                     modifier = Modifier.weight(1f),
                 )
-                IconButton(onClick = onTogglePrivacy, modifier = Modifier.minimumInteractiveComponentSize().size(36.dp)) {
+                IconButton(onClick = { haptics.toggle(!privacyMask); onTogglePrivacy() }, modifier = Modifier.size(48.dp, 32.dp).minimumInteractiveComponentSize()) {
                     AppIcon(
                         if (privacyMask) R.drawable.ic_eye_off else R.drawable.ic_eye,
                         stringResource(if (privacyMask) R.string.privacy_show else R.string.privacy_hide),
@@ -441,26 +544,60 @@ private fun PortfolioCard(p: PortfolioUi, privacyMask: Boolean, onTogglePrivacy:
                     )
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                BoxWithConstraints(Modifier.weight(1f)) {
-                    val type = MaterialTheme.typography
-                    val measurer = rememberTextMeasurer()
-                    val available = with(LocalDensity.current) { maxWidth.roundToPx() }
-                    val style = listOf(type.headlineLarge, type.headlineMedium).firstOrNull {
-                        measurer.measure(p.total, it, softWrap = false).size.width <= available
-                    } ?: type.headlineSmall
-                    AnimatedNumber(
-                        p.total,
-                        style = style,
-                        countUp = { fraction -> Fmt.money(p.totalValue?.times(fraction.toDouble()), p.currency) },
-                        modifier = Modifier.horizontalScroll(rememberScrollState()).priceFlashBackground(totalFlash, 8.dp),
-                    )
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(end = 8.dp)) {
+                val type = MaterialTheme.typography
+                val measurer = rememberTextMeasurer()
+                val density = LocalDensity.current
+                val today = stringResource(R.string.today)
+                val totalReturn = stringResource(R.string.total_return)
+                val gap = 8.dp
+                fun width(text: String, style: TextStyle) =
+                    measurer.measure(text, style, softWrap = false).size.width
+                // Include the trend stripe and all three gaps. Measure the displayed
+                // strings, including the privacy mask, with the same tabular styles.
+                fun figureWidth(label: String, amount: String, percent: String, style: TextStyle) =
+                    width(label, style) + width(amount, style.copy(fontWeight = FontWeight.SemiBold)) +
+                        width(percent, style) + with(density) { 4.dp.roundToPx() * 4 }
+                fun figures(style: TextStyle) = maxOf(
+                    figureWidth(today, p.day, p.dayPercent, style),
+                    figureWidth(totalReturn, p.gain, p.gainPercent, style),
+                )
+                val limitPx = with(density) { (maxWidth * 0.70f - gap).roundToPx() }
+                val figureStyle = if (figures(type.labelSmall) <= limitPx) type.labelSmall
+                    else type.labelSmall.copy(fontSize = 11.sp, lineHeight = 15.sp)
+                val hero = type.headlineLarge
+                val natural = width(p.total, hero)
+                // Leave room for rounding to whole pixels in the rolling digit slots.
+                val reserve = p.total.count { it.isDigit() }
+                val desired = with(density) { maxOf(natural + reserve, figures(figureStyle)).toDp() }
+                val chartWidth = (maxWidth - desired - gap).coerceIn(maxWidth * 0.30f, maxWidth * 0.55f)
+                val textWidth = maxWidth - chartWidth - gap
+                val available = with(density) { textWidth.roundToPx() } - reserve
+                val valueStyle = if (natural <= available) hero else {
+                    // Retain a readable floor. Extra-large accessibility text can wrap.
+                    val scaled = hero.fontSize.value * available / natural.coerceAtLeast(1)
+                    hero.copy(fontSize = scaled.coerceAtLeast(type.titleSmall.fontSize.value).sp)
                 }
-                Sparkline(p.series, p.dayUp, Modifier.padding(start = 8.dp).size(104.dp, 46.dp))
-            }
-            Column(Modifier.padding(top = 6.dp, end = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                PortfolioFigure(stringResource(R.string.today), p.day, p.dayPercent, p.dayUp)
-                PortfolioFigure(stringResource(R.string.total_return), p.gain, p.gainPercent, p.gainUp)
+                // One stable composition for every width. The chart follows the full
+                // height of the numbers even if a localized return line wraps.
+                Box(Modifier.fillMaxWidth(), contentAlignment = AbsoluteAlignment.CenterLeft) {
+                    Column(
+                        Modifier.width(textWidth).heightIn(min = 88.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        AnimatedNumber(
+                            p.total, style = valueStyle, color = MaterialTheme.colorScheme.onSurface,
+                            countUp = { fraction -> Fmt.money(p.totalValue?.times(fraction.toDouble()), p.currency) },
+                            maxLines = Int.MAX_VALUE,
+                            modifier = Modifier.priceFlashBackground(totalFlash, 8.dp),
+                        )
+                        PortfolioFigure(today, p.day, p.dayPercent, p.dayUp, figureStyle)
+                        PortfolioFigure(totalReturn, p.gain, p.gainPercent, p.gainUp, figureStyle)
+                    }
+                    Box(Modifier.matchParentSize(), contentAlignment = AbsoluteAlignment.CenterRight) {
+                        HomeChart(p.series, p.dayUp, Modifier.width(chartWidth).fillMaxHeight())
+                    }
+                }
             }
             if (p.partial) {
                 Text(stringResource(R.string.portfolio_partial), style = MaterialTheme.typography.labelSmall, color = text3, modifier = Modifier.padding(top = 4.dp))
@@ -470,19 +607,51 @@ private fun PortfolioCard(p: PortfolioUi, privacyMask: Boolean, onTogglePrivacy:
     }
 }
 
+/**
+ * The portfolio's day line: gradient fill and end dot from [Sparkline], a faint dashed baseline at
+ * the session's first value, and a left-to-right reveal (800ms) the first time it is shown.
+ */
 @Composable
-private fun PortfolioFigure(label: String, amount: String, percent: String, up: Boolean) {
-    val color = trendColor(up)
-    val style = MaterialTheme.typography.bodyMedium
-    Row(
-        Modifier.horizontalScroll(rememberScrollState()),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+private fun HomeChart(series: List<Double>, up: Boolean, modifier: Modifier) {
+    val reduced = rememberReducedMotion()
+    var played by rememberSaveable { mutableStateOf(false) }
+    val reveal = remember { Animatable(if (played || reduced) 1f else 0f) }
+    LaunchedEffect(Unit) {
+        if (!played && !reduced) reveal.animateTo(1f, tween(Motion.Long, easing = Motion.EmphasizedDecelerate))
+        played = true
+    }
+    val base = LocalPalette.current.text3
+    Box(
+        modifier.drawWithContent {
+            clipRect(right = size.width * reveal.value) { this@drawWithContent.drawContent() }
+        },
     ) {
-        Box(Modifier.size(4.dp, 14.dp).background(color, CircleShape))
-        Text(label, style = style, color = LocalPalette.current.text3, maxLines = 1)
-        AnimatedNumber(amount, style, color = color, fontWeight = FontWeight.SemiBold)
-        AnimatedNumber(percent, style, color = color)
+        Sparkline(series, up, Modifier.fillMaxSize())
+        Canvas(Modifier.fillMaxSize()) {
+            val low = series.minOrNull() ?: return@Canvas
+            val high = series.maxOrNull() ?: return@Canvas
+            if (series.size < 2 || high - low < 1e-12) return@Canvas
+            val pad = 3.dp.toPx()
+            val y = pad + (size.height - 2 * pad) * (1f - ((series.first() - low) / (high - low)).toFloat())
+            drawLine(
+                base.copy(alpha = 0.5f), Offset(0f, y), Offset(size.width, y), 1.dp.toPx(),
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx())),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PortfolioFigure(label: String, amount: String, percent: String, up: Boolean, style: TextStyle) {
+    val color = trendColor(up)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Box(Modifier.size(4.dp, 12.dp).background(color, CircleShape))
+            Text(label, style = style, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        AnimatedNumber(amount, style, color = color, fontWeight = FontWeight.SemiBold, maxLines = Int.MAX_VALUE)
+        AnimatedNumber(percent, style, color = color, maxLines = Int.MAX_VALUE)
     }
 }
 
@@ -491,7 +660,7 @@ private fun ListHeader(count: Int, sort: SortMode, canEdit: Boolean, onSort: () 
     val title = stringResource(R.string.watchlist)
     val text3 = LocalPalette.current.text3
     Row(
-        Modifier.fillMaxWidth().padding(start = 20.dp, end = 6.dp, top = 12.dp, bottom = 4.dp),
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -532,12 +701,15 @@ fun StockCard(row: StockRow, selected: Boolean, onClick: () -> Unit, modifier: M
         row.up -> palette.upTint
         else -> palette.downTint
     }
+    val interaction = remember { MutableInteractionSource() }
+    val haptics = rememberAppHaptics()
     Surface(
-        onClick = onClick,
+        onClick = { haptics.tap(); onClick() },
+        interactionSource = interaction,
         shape = RoundedCornerShape(20.dp),
         color = container,
         border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else blackCardBorder(),
-        modifier = modifier.fillMaxWidth().semantics {
+        modifier = modifier.fillMaxWidth().pressScale(interaction).semantics {
             customActions = listOf(CustomAccessibilityAction(sourceDetails) {
                 showSource = true
                 true
@@ -585,15 +757,13 @@ fun StockCard(row: StockRow, selected: Boolean, onClick: () -> Unit, modifier: M
                         modifier = Modifier.priceFlashBackground(priceFlash, 6.dp),
                     )
                     if (row.hasPrice) {
-                        row.dayPosition?.let { position ->
-                            InsightBar(
-                                position, trendColor(row.up),
-                                stringResource(R.string.day_swing) + " " + Fmt.percent(position * 100.0, signed = false),
-                                Modifier.width(72.dp),
-                            )
-                        }
                         val sec = row.secondary
-                        if (sec?.range != null) {
+                        val pill = row.changePercent.isNotEmpty()
+                        if (pill) DayChangePill(row.changeAmount, row.changePercent, row.up)
+                        // The day change is the pill; only another chosen column adds its own line.
+                        if (pill && sec?.up != null) {
+                            // Shown by the pill above.
+                        } else if (sec?.range != null) {
                             RangeBar(position = sec.range, text = sec.text)
                         } else {
                             AnimatedNumber(
@@ -627,6 +797,21 @@ fun StockCard(row: StockRow, selected: Boolean, onClick: () -> Unit, modifier: M
                 TextButton(onClick = { showSource = false }) { Text(stringResource(R.string.done)) }
             },
         )
+    }
+}
+
+/** Today's move: the amount as plain text, then the percent in a pill tinted with the trend colour. */
+@Composable
+private fun DayChangePill(amount: String, percent: String, up: Boolean) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        AnimatedNumber(
+            amount,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        TrendPercentPill(percent, up)
     }
 }
 
@@ -729,7 +914,7 @@ private fun EditList(rows: List<EditItem>, vm: AppViewModel, modifier: Modifier)
     LazyColumn(
         state = listState,
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+        contentPadding = PaddingValues(start = HomeGutter, end = HomeGutter, top = 4.dp, bottom = 24.dp),
     ) {
         items(order, key = { it.symbol }) { item ->
             val isDragging = item.symbol == dragging

@@ -2,7 +2,15 @@ package io.github.sebytzr16.stockwidget.ui.components.chart
 
 import android.content.Context
 import android.text.format.DateUtils
-import android.view.HapticFeedbackConstants
+import android.os.SystemClock
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -63,7 +71,6 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -111,6 +118,9 @@ import io.github.sebytzr16.stockwidget.core.chart.chartAlertKind
 import io.github.sebytzr16.stockwidget.core.chart.chartAlertPrice
 import io.github.sebytzr16.stockwidget.core.displaySymbol
 import io.github.sebytzr16.stockwidget.ui.components.AppIcon
+import io.github.sebytzr16.stockwidget.ui.components.rememberAppHaptics
+import io.github.sebytzr16.stockwidget.ui.components.rememberReducedMotion
+import io.github.sebytzr16.stockwidget.ui.theme.Motion
 import io.github.sebytzr16.stockwidget.ui.theme.LocalPalette
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -245,19 +255,31 @@ fun StockChart(
     val readoutAbove = navigation == null
     var readoutBar by remember { mutableStateOf<ChartBar?>(null) }
     var readoutBands by remember { mutableStateOf<BollingerBands?>(null) }
+    // The last inspected bar stays on screen while the readout fades out after a scrub ends.
+    val hold = remember { ReadoutHold() }
+    val reducedMotion = rememberReducedMotion()
+    val readoutEnter = fadeIn(Motion.tween(Motion.Short, Motion.Standard, reduced = reducedMotion))
+    val readoutExit = fadeOut(Motion.tween(Motion.Short, Motion.Standard, reduced = reducedMotion))
     Column(modifier) {
         if (readoutAbove) {
             Box(Modifier.fillMaxWidth().height(20.dp)) {
-                readoutBar?.let { b ->
-                    ChartReadout(
-                        bar = b,
-                        range = range,
-                        currency = quote?.currency.orEmpty(),
-                        priceHint = quote?.priceHint ?: -1,
-                        bands = readoutBands,
-                        showBands = bollingerEnabled,
-                        modifier = Modifier.align(Alignment.BottomStart),
-                    )
+                val shownBar = readoutBar ?: hold.bar
+                FadeVisible(
+                    visible = readoutBar != null,
+                    modifier = Modifier.align(Alignment.BottomStart),
+                    enter = readoutEnter,
+                    exit = readoutExit,
+                ) {
+                    shownBar?.let { b ->
+                        ChartReadout(
+                            bar = b,
+                            range = range,
+                            currency = quote?.currency.orEmpty(),
+                            priceHint = quote?.priceHint ?: -1,
+                            bands = readoutBands ?: hold.bands,
+                            showBands = bollingerEnabled,
+                        )
+                    }
                 }
             }
         }
@@ -407,6 +429,7 @@ fun StockChart(
                     scrubbed(bucket?.closingPoint)
                 },
                 afterHoursLabel = afterHoursLabel,
+                dataKey = symbol to range,
                 labelInsetEnd = if (controls) optionsInset else 0.dp,
                 modifier = Modifier.fillMaxSize(),
             )
@@ -417,18 +440,34 @@ fun StockChart(
             SideEffect {
                 readoutBar = bar
                 readoutBands = bands
+                if (bar != null) {
+                    hold.bar = bar
+                    hold.bands = bands
+                }
             }
-            when {
-                bar != null && !readoutAbove -> ChartReadout(
-                    bar = bar,
-                    range = range,
-                    currency = quote?.currency.orEmpty(),
-                    priceHint = quote?.priceHint ?: -1,
-                    bands = selected?.let { technicals.bollinger?.getOrNull(it) },
-                    showBands = bollingerEnabled,
+            val overlayBar = if (readoutAbove) null else bar
+            if (!readoutAbove) {
+                val shownBar = overlayBar ?: hold.bar
+                FadeVisible(
+                    visible = overlayBar != null,
                     modifier = Modifier.align(Alignment.TopStart).padding(end = readoutEnd),
-                )
-                comparing -> CompareLegend(compare, Modifier.align(Alignment.TopStart).padding(end = readoutEnd))
+                    enter = readoutEnter,
+                    exit = readoutExit,
+                ) {
+                    shownBar?.let { b ->
+                        ChartReadout(
+                            bar = b,
+                            range = range,
+                            currency = quote?.currency.orEmpty(),
+                            priceHint = quote?.priceHint ?: -1,
+                            bands = if (overlayBar != null) bands else hold.bands,
+                            showBands = bollingerEnabled,
+                        )
+                    }
+                }
+            }
+            if (comparing && overlayBar == null) {
+                CompareLegend(compare, Modifier.align(Alignment.TopStart).padding(end = readoutEnd))
             }
             if (controls) {
                 ChartOptions(
@@ -462,14 +501,16 @@ private fun ChartOptions(
     modifier: Modifier = Modifier,
 ) {
     var open by remember { mutableStateOf(false) }
+    val haptics = rememberAppHaptics()
     // Every choice closes the menu before it takes effect.
     fun pick(change: () -> Unit) {
         open = false
+        haptics.tap()
         change()
     }
     Box(modifier) {
         // The default IconButton keeps a 48dp touch target around its small glyph.
-        IconButton(onClick = { open = true }) {
+        IconButton(onClick = { haptics.tap(); open = true }) {
             AppIcon(R.drawable.ic_more_vert, stringResource(R.string.chart_options), Modifier.size(20.dp))
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
@@ -533,6 +574,37 @@ private fun ChartOption(label: String, checked: Boolean, onClick: () -> Unit) {
     )
 }
 
+/** A plain [AnimatedVisibility]; a top-level wrapper avoids the ambiguous Column/Box scope receiver. */
+@Composable
+private fun FadeVisible(
+    visible: Boolean,
+    modifier: Modifier,
+    enter: EnterTransition,
+    exit: ExitTransition,
+    content: @Composable () -> Unit,
+) {
+    AnimatedVisibility(visible, modifier, enter, exit) { content() }
+}
+
+/** The last bar the readout showed, kept so the readout can fade out instead of vanishing. */
+private class ReadoutHold {
+    var bar: ChartBar? = null
+    var bands: BollingerBands? = null
+}
+
+/** What the canvas last drew, so a range change can fade the old line out under the new one. */
+private class ChartSnapshot(
+    val drawing: ChartDrawing,
+    val panPx: Float,
+    val lineColor: Color,
+    val areaBrush: Brush,
+    val axisLabels: List<AxisLabel>,
+)
+
+private class ChartSnapshotHolder {
+    var snapshot: ChartSnapshot? = null
+}
+
 /** The open, high, low, close and volume of the bar being inspected, with its time. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -547,8 +619,11 @@ private fun ChartReadout(
 ) {
     val context = LocalContext.current
     val text3 = LocalPalette.current.text3
+    // A pill on surfaceContainerHigh keeps the text at >= 4.5:1 over the grid and the line.
     FlowRow(
-        modifier.padding(horizontal = 14.dp, vertical = 2.dp),
+        modifier.padding(horizontal = 4.dp)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(10.dp))
+            .padding(horizontal = 10.dp, vertical = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(0.dp),
     ) {
@@ -562,7 +637,7 @@ private fun ChartReadout(
                 Fmt.price(bar.close, currency, priceHint),
             ),
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = MaterialTheme.colorScheme.onSurface,
         )
         Text(
             stringResource(R.string.chart_readout_volume, Fmt.compact(bar.volume)),
@@ -635,13 +710,16 @@ private fun ChartCanvas(
     onSelect: (Int?) -> Unit,
     /** The single after-hours label, with its price and time, when the provider reports them. */
     afterHoursLabel: String?,
+    /** Only symbol and range replay the reveal. Live updates can shift the visible window. */
+    dataKey: Any? = null,
     /** Room kept clear at the plot's right edge for the options button, so a label never hides under it. */
     labelInsetEnd: Dp = 0.dp,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalPalette.current
     val density = LocalDensity.current
-    val view = LocalView.current
+    val haptics = rememberAppHaptics()
+    val reducedMotion = rememberReducedMotion()
     val cursorColor = style.crosshair?.let { Color(it) } ?: MaterialTheme.colorScheme.onSurfaceVariant
     val background = style.background?.let { Color(it) } ?: MaterialTheme.colorScheme.background
     // A segment label is drawn over the price line, so it needs its own surface behind it.
@@ -777,6 +855,21 @@ private fun ChartCanvas(
             }
         }
         val lastPriceY = if (style.lastPriceLine && !drawing.comparing) lastPrice?.let(drawing::y) else null
+        // A range switch blends two complete plots. Only the first draw sweeps
+        // left to right, so a new range never clips the entire chart to zero.
+        val holder = remember { ChartSnapshotHolder() }
+        val previous = remember(dataKey) { holder.snapshot?.takeIf { it.drawing.count > 0 } }
+        val transition = remember(dataKey) {
+            Animatable(if (reducedMotion || drawing.count == 0) 1f else 0f)
+        }
+        LaunchedEffect(transition, reducedMotion) {
+            if (reducedMotion) transition.snapTo(1f)
+            else transition.animateTo(1f, Motion.tween(
+                if (previous == null) Motion.Long else 400,
+                if (previous == null) Motion.EmphasizedDecelerate else Motion.Standard,
+            ))
+        }
+        SideEffect { holder.snapshot = ChartSnapshot(drawing, panPx, lineColor, areaBrush, axisLabels) }
         val currentDrawing by rememberUpdatedState(drawing)
         val gestureBounds = remember(drawing) {
             ChartGestureBounds(
@@ -811,14 +904,37 @@ private fun ChartCanvas(
                 }
                 if (currentDrawing.count == 0) return@pointerInput
                 var lastIndex = -1
-                fun pick(index: Int) {
+                var lastTickAt = -50L
+                val visited = mutableSetOf<Int>()
+                fun pick(index: Int, start: Boolean = false) {
+                    if (start) {
+                        visited.clear()
+                        lastTickAt = SystemClock.uptimeMillis()
+                    }
                     if (lastIndex == index) return
                     lastIndex = index
                     picked(index.takeIf { it >= 0 })
-                    if (index >= 0) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    if (index < 0) return
+                    val frame = currentDrawing
+                    // Anchor each reference crossing to the same bar in both drag directions.
+                    val landmark = index == frame.highIndex || index == frame.lowIndex ||
+                        frame.crossesReference(index - 1, index)
+                    val firstEntry = landmark && visited.add(index)
+                    if (start) return
+                    val now = SystemClock.uptimeMillis()
+                    if (firstEntry) {
+                        haptics.tap()
+                        lastTickAt = now
+                    } else if (now - lastTickAt >= 50L) {
+                        haptics.tick()
+                        lastTickAt = now
+                    }
                 }
                 detectHorizontalDragGestures(
-                    onDragStart = { pick(indexAt(it.x)) },
+                    onDragStart = {
+                        haptics.longPress()
+                        pick(indexAt(it.x), start = true)
+                    },
                     onDragEnd = { pick(-1) },
                     onDragCancel = { pick(-1) },
                 ) { change, _ ->
@@ -850,7 +966,13 @@ private fun ChartCanvas(
                 lastPriceY = lastPriceY,
                 axisLabels = axisLabels,
                 tagText = tagText,
+                reveal = if (previous == null) transition.value else 1f,
+                opacity = if (previous == null) 1f else transition.value,
             )
+            val outgoing = previous
+            if (outgoing != null && transition.value < 1f) {
+                drawOutgoing(outgoing, 1f - transition.value, lineStroke, compareStroke, candlePaint)
+            }
             // The inline chart hangs its tags at the plot's left, so their leaders never run
             // across the whole width.
             drawChartAlerts(marks, drawing.plotLeft, drawing.plotRight, dash, inside = !axes)
@@ -1068,6 +1190,27 @@ private class ChartDrawing(
 ) {
     fun y(value: Double): Float =
         priceRange.yAtPrice(value, plotTop, priceBottom)
+
+    /** Index of the highest and lowest finite close, for the scrub's stronger haptic. */
+    val highIndex: Int by lazy(LazyThreadSafetyMode.NONE) {
+        var best = -1
+        for (i in 0 until count) if (closeY[i].isFinite() && (best < 0 || closeY[i] < closeY[best])) best = i
+        best
+    }
+    val lowIndex: Int by lazy(LazyThreadSafetyMode.NONE) {
+        var best = -1
+        for (i in 0 until count) if (closeY[i].isFinite() && (best < 0 || closeY[i] > closeY[best])) best = i
+        best
+    }
+
+    /** Whether the close moved from one side of the previous-close line to the other. */
+    fun crossesReference(from: Int, to: Int): Boolean {
+        val reference = referenceY ?: return false
+        if (from !in 0 until count || to !in 0 until count) return false
+        val a = closeY[from] - reference
+        val b = closeY[to] - reference
+        return a.isFinite() && b.isFinite() && (a < 0f) != (b < 0f)
+    }
 }
 
 private fun buildChartDrawing(
@@ -1471,7 +1614,11 @@ private fun DrawScope.drawChart(
     lastPriceY: Float?,
     axisLabels: List<AxisLabel>,
     tagText: Color,
+    /** 0..1 progress of the left-to-right draw-in; 1 draws everything. */
+    reveal: Float,
+    opacity: Float,
 ) {
+    val fadeIn = opacity * (reveal * 3f).coerceIn(0f, 1f)
     drawRect(background)
     val right = drawing.xs.lastOrNull() ?: drawing.plotLeft
     val hairline = 1.dp.toPx()
@@ -1510,38 +1657,30 @@ private fun DrawScope.drawChart(
     }
 
     val candleInset = if (drawing.clipCandlesAtAxis) 0f else minOf(drawing.candleWidth / 2, drawing.plotLeft)
-    clipRect(drawing.plotLeft - candleInset, drawing.plotTop, drawing.plotRight + candleInset, drawing.priceBottom) {
+    // Leave the full series visible at low contrast beneath the initial reveal.
+    if (reveal < 1f) {
+        clipRect(drawing.plotLeft, drawing.plotTop, drawing.plotRight, drawing.priceBottom) {
+            translate(left = panPx) {
+                drawing.line?.let { drawPath(it, lineColor, alpha = 0.35f, style = lineStroke) }
+                for (line in drawing.compares) drawPath(line.path, line.color, alpha = 0.35f, style = compareStroke)
+                if (drawing.candles) drawCandles(drawing, candles, 0.35f)
+            }
+        }
+    }
+    val revealRight = drawing.plotLeft - candleInset + (drawing.plotRight - drawing.plotLeft + 2 * candleInset) * reveal
+    clipRect(drawing.plotLeft - candleInset, drawing.plotTop, revealRight, drawing.priceBottom) {
         translate(left = panPx) {
             for (i in drawing.compares.indices) {
                 val line = drawing.compares[i]
-                drawPath(line.path, line.color, style = compareStroke)
+                drawPath(line.path, line.color, alpha = opacity, style = compareStroke)
             }
 
             if (drawing.line != null && drawing.area != null) {
-                drawPath(drawing.area, areaBrush)
-                drawPath(drawing.line, lineColor, style = lineStroke)
+                drawPath(drawing.area, areaBrush, alpha = fadeIn)
+                drawPath(drawing.line, lineColor, alpha = fadeIn, style = lineStroke)
             }
 
-            if (drawing.candles) {
-                val half = drawing.candleWidth / 2f
-                for (i in 0 until drawing.count) {
-                    val bar = drawing.bars[i]
-                    if (!bar.close.isFinite()) continue
-                    val rising = bar.close >= (bar.open ?: bar.close)
-                    val wick = if (rising) candles.wickUp else candles.wickDown
-                    val x = drawing.xs[i]
-                    val top = minOf(drawing.openY[i], drawing.closeY[i])
-                    val bottom = maxOf(drawing.openY[i], drawing.closeY[i])
-                    drawLine(wick, Offset(x, drawing.highY[i]), Offset(x, top), hairline)
-                    drawLine(wick, Offset(x, bottom), Offset(x, drawing.lowY[i]), hairline)
-                    val bodyStart = Offset(x - half, top)
-                    val bodySize = Size(drawing.candleWidth, (bottom - top).coerceAtLeast(1f))
-                    if (!rising || !candles.hollowUp) {
-                        drawRect(if (rising) candles.bodyUp else candles.bodyDown, bodyStart, bodySize)
-                    }
-                    drawRect(if (rising) candles.borderUp else candles.borderDown, bodyStart, bodySize, style = candles.stroke)
-                }
-            }
+            if (drawing.candles) drawCandles(drawing, candles, opacity)
 
             for (i in drawing.averages.indices) {
                 val average = drawing.averages[i]
@@ -1557,7 +1696,7 @@ private fun DrawScope.drawChart(
 
     if (drawing.volumeY.isNotEmpty()) {
         val half = (drawing.candleWidth / 2f).coerceAtLeast(0.5f)
-        val volumeColor = grid.copy(alpha = 0.45f)
+        val volumeColor = grid.copy(alpha = 0.45f * fadeIn)
         translate(left = panPx) {
             for (i in 0 until drawing.count) {
                 if (drawing.bars[i].volume == null) continue
@@ -1600,15 +1739,15 @@ private fun DrawScope.drawChart(
         val label = axisLabels[i]
         when {
             label.tag -> {
-                drawText(label.text, color = lineColor, topLeft = Offset(label.x, label.y))
+                drawText(label.text, color = lineColor, topLeft = Offset(label.x, label.y), alpha = fadeIn)
             }
             // A time tick's own bar moves with the pan, so the tick slides with it, kept on the axis.
             label.center != null -> {
                 val x = (label.center + panPx - label.text.size.width / 2f)
                     .coerceIn(drawing.plotLeft, maxOf(drawing.plotLeft, drawing.plotRight - label.text.size.width))
-                drawText(label.text, topLeft = Offset(x, label.y))
+                drawText(label.text, topLeft = Offset(x, label.y), alpha = fadeIn)
             }
-            else -> drawText(label.text, topLeft = Offset(label.x, label.y))
+            else -> drawText(label.text, topLeft = Offset(label.x, label.y), alpha = fadeIn)
         }
     }
 
@@ -1623,6 +1762,58 @@ private fun DrawScope.drawChart(
                 drawCircle(background, radius = 7.dp.toPx(), center = center)
                 drawCircle(cursor, radius = 4.dp.toPx(), center = center)
             }
+        }
+    }
+}
+
+private fun DrawScope.drawCandles(drawing: ChartDrawing, candles: CandlePaint, alpha: Float) {
+    val hairline = 1.dp.toPx()
+    val half = drawing.candleWidth / 2f
+    for (i in 0 until drawing.count) {
+        val bar = drawing.bars[i]
+        if (!bar.close.isFinite()) continue
+        val rising = bar.close >= (bar.open ?: bar.close)
+        val wick = if (rising) candles.wickUp else candles.wickDown
+        val x = drawing.xs[i]
+        val top = minOf(drawing.openY[i], drawing.closeY[i])
+        val bottom = maxOf(drawing.openY[i], drawing.closeY[i])
+        drawLine(wick, Offset(x, drawing.highY[i]), Offset(x, top), hairline, alpha = alpha)
+        drawLine(wick, Offset(x, bottom), Offset(x, drawing.lowY[i]), hairline, alpha = alpha)
+        val bodyStart = Offset(x - half, top)
+        val bodySize = Size(drawing.candleWidth, (bottom - top).coerceAtLeast(1f))
+        if (!rising || !candles.hollowUp) {
+            drawRect(if (rising) candles.bodyUp else candles.bodyDown, bodyStart, bodySize, alpha = alpha)
+        }
+        drawRect(if (rising) candles.borderUp else candles.borderDown, bodyStart, bodySize, alpha = alpha, style = candles.stroke)
+    }
+}
+
+/** The previous range's plot and axis labels, fading out over the incoming drawing. */
+private fun DrawScope.drawOutgoing(
+    old: ChartSnapshot, alpha: Float, lineStroke: Stroke, compareStroke: Stroke, candles: CandlePaint,
+) {
+    val d = old.drawing
+    clipRect(d.plotLeft, d.plotTop, d.plotRight, d.priceBottom) {
+        translate(left = old.panPx) {
+            val area = d.area
+            val line = d.line
+            if (area != null && line != null) {
+                drawPath(area, old.areaBrush, alpha = alpha)
+                drawPath(line, old.lineColor, alpha = alpha, style = lineStroke)
+            }
+            if (d.candles) drawCandles(d, candles, alpha)
+            for (compare in d.compares) drawPath(compare.path, compare.color, alpha = alpha, style = compareStroke)
+        }
+    }
+    for (label in old.axisLabels) {
+        if (label.tag) {
+            drawText(label.text, color = old.lineColor, topLeft = Offset(label.x, label.y), alpha = alpha)
+        } else if (label.center != null) {
+            val x = (label.center + old.panPx - label.text.size.width / 2f)
+                .coerceIn(d.plotLeft, maxOf(d.plotLeft, d.plotRight - label.text.size.width))
+            drawText(label.text, topLeft = Offset(x, label.y), alpha = alpha)
+        } else {
+            drawText(label.text, topLeft = Offset(label.x, label.y), alpha = alpha)
         }
     }
 }

@@ -491,6 +491,7 @@ object Codec {
         .put("theme", s.theme.name)
         .put("black", s.pureBlack)
         .put("dynamic", s.dynamicColor)
+        .put("hapticsEnabled", s.hapticsEnabled)
         .put("every", s.refreshMinutes)
         .put("open", s.onlyWhenOpen)
         .put("wifiOnly", s.wifiOnlyRefresh)
@@ -528,6 +529,7 @@ object Codec {
             theme = enumOr(o.optString("theme"), d.theme),
             pureBlack = o.optBoolean("black", d.pureBlack),
             dynamicColor = o.optBoolean("dynamic", d.dynamicColor),
+            hapticsEnabled = o.optBoolean("hapticsEnabled", d.hapticsEnabled),
             refreshMinutes = RefreshSchedule.decode(o.optInt("every", d.refreshMinutes)),
             onlyWhenOpen = o.optBoolean("open", d.onlyWhenOpen),
             wifiOnlyRefresh = o.optBoolean("wifiOnly", d.wifiOnlyRefresh),

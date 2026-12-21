@@ -336,7 +336,7 @@ data class Settings(
     val watchColumn: WatchColumn = WatchColumn.DAY_CHANGE,
     /** The index cards above the list, in the user's order; see [Settings.DEFAULT_INDICES]. */
     val indices: List<String> = DEFAULT_INDICES,
-    /** Automatically scrolls the index cards when enabled. */
+    /** Automatically scrolls the index cards and news watchlist chips. */
     val indexTickerEnabled: Boolean = false,
     val indexTickerSpeed: IndexTickerSpeed = IndexTickerSpeed.SLOW,
     /** The home-screen movers strip; on by default, all provider categories shown. */
@@ -366,6 +366,7 @@ data class Settings(
     val quietStartMinutes: Int = 22 * 60,
     /** Minutes after local midnight when quiet hours end (default 07:00). */
     val quietEndMinutes: Int = 7 * 60,
+    val hapticsEnabled: Boolean = true,
 ) {
     companion object {
         val DEFAULT_INDICES = listOf("^GSPC", "^IXIC", "^DJI")

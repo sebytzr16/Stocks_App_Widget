@@ -679,57 +679,64 @@ class Repository internal constructor(
      * Editing a trigger definition (kind, threshold, days or ladder) re-arms it and clears its
      * firing state; changing only a toggle such as fire-once keeps that state.
      */
-    fun saveAlert(alert: PriceAlert, expected: PriceAlert? = null) = update(EFFECT_NONE) { cur ->
-        val existing = cur.alerts.firstOrNull { it.id == alert.id }
-        val now = clock()
-        // A chart drag edits the rule it picked up. It may have been removed, disabled or
-        // moved again before release, and an intervening fire-once edit must stay intact.
-        if (expected != null && (existing?.enabled != true || existing.symbol != expected.symbol ||
-                existing.kind != expected.kind || existing.value != expected.value)
-        ) return@update cur
-        if (existing == null) {
-            val id = nextAlertId(cur.alertIds())
-            cur.copy(alerts = cur.alerts + alert.copy(
-                id = id,
-                baseline = baselineFor(alert.kind, _market.value.quotes[alert.symbol], now, cur.settings.refreshMinutes),
-            ))
-        } else {
-            val newTrigger = existing.kind != alert.kind || existing.value != alert.value ||
-                existing.periodDays != alert.periodDays || existing.ladderFrom != alert.ladderFrom ||
-                existing.ladderTo != alert.ladderTo || existing.ladderStep != alert.ladderStep
-            // Apply only the sheet's editable fields to the live record. Its enabled flag is a
-            // live toggle (a fire-once alert may have fired while the sheet was open) and must
-            // not be overwritten by the stale copy the sheet was opened with.
-            val edited = existing.copy(
-                symbol = alert.symbol,
-                kind = alert.kind,
-                value = alert.value,
-                periodDays = alert.periodDays,
-                fireOnce = if (expected == null) alert.fireOnce else existing.fireOnce,
-                ladderFrom = alert.ladderFrom,
-                ladderTo = alert.ladderTo,
-                ladderStep = alert.ladderStep,
-            )
-            val reminder = existing.kind == alert.kind &&
-                (alert.kind == AlertKind.EARNINGS || alert.kind == AlertKind.DIVIDEND)
-            val saved = if (newTrigger) {
-                edited.copy(
-                    armed = true,
-                    // Editing a volume spike must not forget a hit already sent this session.
-                    lastFiredDay = if (alert.kind == AlertKind.VOLUME_SPIKE) existing.lastFiredDay else null,
-                    lastFiredAt = if (alert.kind == AlertKind.VOLUME_SPIKE) existing.lastFiredAt else 0L,
-                    lastPrice = null,
-                    lastSampleAt = 0L,
-                    indicatorSide = 0,
-                    // Editing a reminder's lead time must not forget the events already notified.
-                    remindedEventDays = if (reminder) existing.remindedEventDays else emptySet(),
+    fun saveAlert(alert: PriceAlert, expected: PriceAlert? = null): Boolean {
+        var accepted = false
+        update(EFFECT_NONE) { cur ->
+            // updateAndGet can retry after a concurrent edit. Report only the final attempt.
+            accepted = false
+            val existing = cur.alerts.firstOrNull { it.id == alert.id }
+            val now = clock()
+            // A chart drag edits the rule it picked up. It may have been removed, disabled or
+            // moved again before release, and an intervening fire-once edit must stay intact.
+            if (expected != null && (existing?.enabled != true || existing.symbol != expected.symbol ||
+                    existing.kind != expected.kind || existing.value != expected.value)
+            ) return@update cur
+            accepted = true
+            if (existing == null) {
+                val id = nextAlertId(cur.alertIds())
+                cur.copy(alerts = cur.alerts + alert.copy(
+                    id = id,
                     baseline = baselineFor(alert.kind, _market.value.quotes[alert.symbol], now, cur.settings.refreshMinutes),
-                )
+                ))
             } else {
-                edited
+                val newTrigger = existing.kind != alert.kind || existing.value != alert.value ||
+                    existing.periodDays != alert.periodDays || existing.ladderFrom != alert.ladderFrom ||
+                    existing.ladderTo != alert.ladderTo || existing.ladderStep != alert.ladderStep
+                // Apply only the sheet's editable fields to the live record. Its enabled flag is a
+                // live toggle (a fire-once alert may have fired while the sheet was open) and must
+                // not be overwritten by the stale copy the sheet was opened with.
+                val edited = existing.copy(
+                    symbol = alert.symbol,
+                    kind = alert.kind,
+                    value = alert.value,
+                    periodDays = alert.periodDays,
+                    fireOnce = if (expected == null) alert.fireOnce else existing.fireOnce,
+                    ladderFrom = alert.ladderFrom,
+                    ladderTo = alert.ladderTo,
+                    ladderStep = alert.ladderStep,
+                )
+                val reminder = existing.kind == alert.kind &&
+                    (alert.kind == AlertKind.EARNINGS || alert.kind == AlertKind.DIVIDEND)
+                val saved = if (newTrigger) {
+                    edited.copy(
+                        armed = true,
+                        // Editing a volume spike must not forget a hit already sent this session.
+                        lastFiredDay = if (alert.kind == AlertKind.VOLUME_SPIKE) existing.lastFiredDay else null,
+                        lastFiredAt = if (alert.kind == AlertKind.VOLUME_SPIKE) existing.lastFiredAt else 0L,
+                        lastPrice = null,
+                        lastSampleAt = 0L,
+                        indicatorSide = 0,
+                        // Editing a reminder's lead time must not forget the events already notified.
+                        remindedEventDays = if (reminder) existing.remindedEventDays else emptySet(),
+                        baseline = baselineFor(alert.kind, _market.value.quotes[alert.symbol], now, cur.settings.refreshMinutes),
+                    )
+                } else {
+                    edited
+                }
+                cur.copy(alerts = cur.alerts.map { if (it.id == alert.id) saved else it })
             }
-            cur.copy(alerts = cur.alerts.map { if (it.id == alert.id) saved else it })
         }
+        return accepted
     }
 
     private fun baselineFor(kind: AlertKind, quote: Quote?, now: Long, refreshMinutes: Int): Double? = when (kind) {

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -45,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -331,12 +333,20 @@ fun TransactionsScreen(vm: AppViewModel, initialSymbol: String?, onBack: () -> U
                 )
                 RowDivider()
                 if (filtered.isEmpty()) {
-                    Text(
-                        stringResource(R.string.no_transactions),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(20.dp),
-                    )
+                    Column(
+                        Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        AppIcon(R.drawable.ic_wallet, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(stringResource(R.string.no_transactions), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp))
+                        Text(
+                            stringResource(R.string.transactions_empty_help),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
                 } else {
                     LazyColumn(Modifier.fillMaxSize()) {
                         items(filtered, key = { it.id }) { t ->
@@ -378,7 +388,7 @@ fun TransactionsScreen(vm: AppViewModel, initialSymbol: String?, onBack: () -> U
     reverseTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { reverseTarget = null },
-            title = { Text(stringResource(R.string.transaction_reverse_title)) },
+            title = { Text(stringResource(R.string.transaction_reverse_title), style = MaterialTheme.typography.titleMedium) },
             text = {
                 Text(
                     stringResource(
@@ -386,6 +396,7 @@ fun TransactionsScreen(vm: AppViewModel, initialSymbol: String?, onBack: () -> U
                         target.symbol,
                         formatDateTime(target.tradeTime),
                     ),
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                 )
             },
             confirmButton = {
@@ -403,7 +414,7 @@ fun TransactionsScreen(vm: AppViewModel, initialSymbol: String?, onBack: () -> U
     deleteTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
-            title = { Text(stringResource(R.string.transaction_delete_recurring_title)) },
+            title = { Text(stringResource(R.string.transaction_delete_recurring_title), style = MaterialTheme.typography.titleMedium) },
             text = {
                 Text(
                     stringResource(
@@ -411,6 +422,7 @@ fun TransactionsScreen(vm: AppViewModel, initialSymbol: String?, onBack: () -> U
                         target.symbol,
                         formatDateTime(target.tradeTime),
                     ),
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                 )
             },
             confirmButton = {
@@ -469,7 +481,7 @@ fun TransactionsScreen(vm: AppViewModel, initialSymbol: String?, onBack: () -> U
         val counts = ticket.prepared.preview.counts
         AlertDialog(
             onDismissRequest = { backupTicket = null },
-            title = { Text(stringResource(R.string.backup_import_title)) },
+            title = { Text(stringResource(R.string.backup_import_title), style = MaterialTheme.typography.titleMedium) },
             text = {
                 Text(
                     stringResource(
@@ -481,6 +493,7 @@ fun TransactionsScreen(vm: AppViewModel, initialSymbol: String?, onBack: () -> U
                         counts.alerts,
                         counts.widgets,
                     ),
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                 )
             },
             confirmButton = {
@@ -502,7 +515,7 @@ fun TransactionsScreen(vm: AppViewModel, initialSymbol: String?, onBack: () -> U
                             }
                         }
                     },
-                ) { Text(stringResource(R.string.backup_confirm)) }
+                ) { Text(stringResource(R.string.backup_confirm), color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
                 TextButton(onClick = { backupTicket = null }) { Text(stringResource(R.string.cancel)) }
@@ -696,10 +709,10 @@ private fun TransactionRow(
             }
             Text(
                 formatDateTime(transaction.tradeTime),
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Text(detail(transaction), style = MaterialTheme.typography.bodyMedium)
+            Text(detail(transaction), style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
             val extras = buildList {
                 if (transaction.currency.isNotBlank()) add(transaction.currency)
                 if (transaction.fees.signum() != 0) {
@@ -710,7 +723,7 @@ private fun TransactionRow(
             if (extras.isNotEmpty()) {
                 Text(
                     extras.joinToString(" · "),
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -807,8 +820,8 @@ private fun ImportDialog(
         session.mapping.column(CsvField.FEES) != cost
     Dialog(onDismissRequest = onDismiss) {
         Surface(shape = RoundedCornerShape(24.dp), color = LocalPalette.current.sheet, modifier = Modifier.fillMaxWidth().heightIn(max = 620.dp)) {
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                Text(stringResource(R.string.csv_preview_title), style = MaterialTheme.typography.titleLarge)
+            Column(Modifier.padding(24.dp)) {
+                Text(stringResource(R.string.csv_preview_title), style = MaterialTheme.typography.titleMedium)
                 if (session.plan.source != CsvSource.GENERIC) {
                     Text(
                         stringResource(R.string.csv_preview_source, csvSourceLabel(session.plan.source)),
@@ -825,6 +838,23 @@ private fun ImportDialog(
                     TypeChoice(assumed = session.plan.assumedType ?: TransactionType.BUY, onPick = onAssumedType)
                 }
                 LazyColumn(Modifier.weight(1f, fill = false).padding(top = 8.dp)) {
+                    if (session.plan.rows.isEmpty()) {
+                        item("csv-empty") {
+                            Column(
+                                Modifier.fillMaxWidth().padding(vertical = 20.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                AppIcon(R.drawable.ic_info, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(stringResource(R.string.csv_empty_title), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+                                Text(
+                                    stringResource(R.string.csv_empty_help),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
+                        }
+                    }
                     if (needsCostChoice && cost != null) {
                         item {
                             Text(

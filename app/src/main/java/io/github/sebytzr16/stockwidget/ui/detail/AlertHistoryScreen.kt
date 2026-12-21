@@ -4,6 +4,7 @@ import android.text.format.DateUtils
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -39,6 +40,8 @@ import io.github.sebytzr16.stockwidget.core.Privacy
 import io.github.sebytzr16.stockwidget.core.displaySymbol
 import io.github.sebytzr16.stockwidget.ui.AppViewModel
 import io.github.sebytzr16.stockwidget.ui.components.AppIcon
+import io.github.sebytzr16.stockwidget.ui.components.appearOnce
+import io.github.sebytzr16.stockwidget.ui.components.rememberAppHaptics
 import io.github.sebytzr16.stockwidget.ui.components.RowDivider
 import io.github.sebytzr16.stockwidget.ui.components.SectionCard
 
@@ -46,6 +49,7 @@ import io.github.sebytzr16.stockwidget.ui.components.SectionCard
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AlertHistoryScreen(vm: AppViewModel, onBack: () -> Unit) {
+    val haptics = rememberAppHaptics()
     val user by vm.user.collectAsStateWithLifecycle()
     val history = user.alertHistory
     var confirmClear by rememberSaveable { mutableStateOf(false) }
@@ -64,13 +68,13 @@ fun AlertHistoryScreen(vm: AppViewModel, onBack: () -> Unit) {
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = { haptics.tap(); onBack() }) {
                         AppIcon(R.drawable.ic_back, stringResource(R.string.back), tint = MaterialTheme.colorScheme.onSurface)
                     }
                 },
                 actions = {
                     if (history.isNotEmpty()) {
-                        TextButton(onClick = { confirmClear = true }) { Text(stringResource(R.string.alert_history_clear)) }
+                        TextButton(onClick = { haptics.tap(); confirmClear = true }) { Text(stringResource(R.string.alert_history_clear)) }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = background, scrolledContainerColor = background),
@@ -82,14 +86,17 @@ fun AlertHistoryScreen(vm: AppViewModel, onBack: () -> Unit) {
                 .padding(horizontal = 16.dp).padding(bottom = 32.dp),
         ) {
             if (history.isEmpty()) {
-                Text(
-                    stringResource(R.string.alert_history_empty),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 8.dp),
-                )
+                SectionCard(Modifier.appearOnce()) {
+                    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        AppIcon(R.drawable.ic_bell, null, Modifier.size(24.dp))
+                        Text(stringResource(R.string.alert_history_empty), style = MaterialTheme.typography.titleSmall)
+                        Text(stringResource(R.string.alert_history_help), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        TextButton(onClick = { haptics.tap(); onBack() }) { Text(stringResource(R.string.back)) }
+                    }
+                }
             } else {
-                SectionCard {
+                SectionCard(Modifier.appearOnce()) {
                     history.forEachIndexed { index, entry ->
                         if (index > 0) RowDivider()
                         AlertHistoryRow(entry, user.settings.privacyMask, user.settings.homeCurrency)
@@ -106,6 +113,7 @@ fun AlertHistoryScreen(vm: AppViewModel, onBack: () -> Unit) {
             text = { Text(stringResource(R.string.alert_history_clear_message, history.size)) },
             confirmButton = {
                 TextButton(onClick = {
+                    haptics.reject()
                     vm.clearAlertHistory()
                     confirmClear = false
                 }) { Text(stringResource(R.string.alert_history_clear), color = MaterialTheme.colorScheme.error) }
@@ -136,18 +144,18 @@ private fun AlertHistoryRow(entry: AlertHistoryEntry, mask: Boolean, homeCurrenc
         else -> Fmt.number(price, Fmt.priceDecimals(price))
     }
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 6.dp),
+        Modifier.fillMaxWidth().padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Column(Modifier.weight(1f)) {
             Text(
                 stringResource(R.string.alert_history_entry, symbol, alertKindLabel(entry.kind)),
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.bodyMedium,
             )
             Text(
                 stringResource(R.string.alert_history_detail, historyThreshold(entry, mask, homeCurrency), priceText, firedAt),
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }

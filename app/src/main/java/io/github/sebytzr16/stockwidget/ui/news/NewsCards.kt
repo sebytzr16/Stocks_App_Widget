@@ -107,8 +107,8 @@ fun NewsStoryCard(item: NewsItem, onOpen: () -> Unit, modifier: Modifier = Modif
             )
             Text(
                 listOf(source, newsTimeLabel(context, item.time)).filter { it.isNotBlank() }.joinToString(" · "),
-                style = MaterialTheme.typography.labelSmall,
-                color = text3,
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 4.dp),
             )
             if (item.alsoReportedBy.isNotEmpty()) {

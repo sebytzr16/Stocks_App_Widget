@@ -683,16 +683,16 @@ class AppViewModel internal constructor(
         _messages.trySend(UiMessage.Text(resource))
     }
 
-    fun saveAlert(alert: PriceAlert, expected: PriceAlert? = null) {
+    fun saveAlert(alert: PriceAlert, expected: PriceAlert? = null): Boolean {
         val created = repo.user.value.alerts.none { it.id == alert.id }
-        val saved = repo.saveAlert(alert, expected)
-        if (expected != null && saved.alerts.none { it.id == alert.id && it.value == alert.value && it.enabled }) return
+        if (!repo.saveAlert(alert, expected)) return false
         _messages.trySend(
             UiMessage.Text(
                 if (created) R.string.msg_alert_created else R.string.msg_alert_updated,
                 displaySymbol(alert.symbol),
             )
         )
+        return true
     }
 
     fun setAlertEnabled(id: Long, enabled: Boolean) {

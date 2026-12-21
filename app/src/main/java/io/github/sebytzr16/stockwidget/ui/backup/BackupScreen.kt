@@ -25,6 +25,7 @@ import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -242,7 +243,7 @@ internal fun BackupScreen(onBack: () -> Unit) {
 
     Scaffold(topBar = {
         TopAppBar(
-            title = { Text(stringResource(R.string.backup_title)) },
+            title = { Text(stringResource(R.string.backup_title), style = MaterialTheme.typography.titleLarge) },
             navigationIcon = {
                 IconButton(onClick = onBack, enabled = !busy) {
                     AppIcon(R.drawable.ic_back, stringResource(R.string.back))
@@ -383,21 +384,21 @@ private fun RestorePreview(
         }
         val counts = preview.counts
         val conflicts = preview.conflicts
-        Text(stringResource(R.string.backup_date, date))
+        Text(stringResource(R.string.backup_date, date), style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
         Text(stringResource(R.string.backup_counts, counts.watchlists, counts.symbols, counts.transactions,
-            counts.plans, counts.alerts, counts.widgets))
-        if (counts.unknownLedgerRows > 0) Text(stringResource(R.string.backup_unknown_rows, counts.unknownLedgerRows))
+            counts.plans, counts.alerts, counts.widgets), style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
+        if (counts.unknownLedgerRows > 0) Text(stringResource(R.string.backup_unknown_rows, counts.unknownLedgerRows), style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
         Text(stringResource(R.string.backup_conflicts, conflicts.watchlists, conflicts.transactions,
-            conflicts.plans, conflicts.alerts, conflicts.widgets))
-        if (preview.detachedWidgets > 0) Text(stringResource(R.string.backup_detached_widgets, preview.detachedWidgets))
-        if (preview.keptLocalWidgets > 0) Text(stringResource(R.string.backup_kept_widgets, preview.keptLocalWidgets))
+            conflicts.plans, conflicts.alerts, conflicts.widgets), style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
+        if (preview.detachedWidgets > 0) Text(stringResource(R.string.backup_detached_widgets, preview.detachedWidgets), style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
+        if (preview.keptLocalWidgets > 0) Text(stringResource(R.string.backup_kept_widgets, preview.keptLocalWidgets), style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"))
     }
     Column(Modifier.selectableGroup()) {
         RestoreMode.entries.forEach { option ->
             val label = if (option == RestoreMode.REPLACE) R.string.backup_replace else R.string.backup_merge
             val checked = option == mode
             Row(
-                Modifier.fillMaxWidth().heightIn(min = 40.dp).selectable(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(
                     selected = checked, enabled = enabled, role = Role.RadioButton, onClick = { onMode(option) },
                 ),
                 verticalAlignment = Alignment.CenterVertically,
@@ -410,8 +411,17 @@ private fun RestorePreview(
     }
     if (ticket != null) {
         Text(stringResource(if (mode == RestoreMode.REPLACE) R.string.backup_replace_hint else R.string.backup_merge_hint))
-        Button(onClick = onConfirm, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
-            Text(stringResource(R.string.backup_confirm))
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
+            Button(
+                onClick = onConfirm,
+                enabled = enabled,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (mode == RestoreMode.REPLACE) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                    contentColor = if (mode == RestoreMode.REPLACE) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary,
+                ),
+            ) {
+                Text(stringResource(R.string.backup_confirm))
+            }
         }
     }
 }
@@ -432,7 +442,7 @@ private fun PassphraseDialog(
     val acceptable = if (creating) BackupEncryption.acceptablePassphrase(first.text) else first.text.isNotEmpty()
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text(stringResource(if (creating) R.string.backup_encrypt else R.string.backup_unlock)) },
+        title = { Text(stringResource(if (creating) R.string.backup_encrypt else R.string.backup_unlock), style = MaterialTheme.typography.titleMedium) },
         text = {
             Column(
                 Modifier.verticalScroll(rememberScrollState()),
@@ -480,7 +490,7 @@ private fun PassphraseField(state: TextFieldState, label: Int, enabled: Boolean)
         decorator = { inner ->
             Box(
                 Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                    .border(1.dp, MaterialTheme.colorScheme.outline, MaterialTheme.shapes.small).padding(12.dp),
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.small).padding(12.dp),
                 contentAlignment = Alignment.CenterStart,
             ) { inner() }
         },

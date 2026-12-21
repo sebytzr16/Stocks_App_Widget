@@ -120,7 +120,8 @@ private data class TickerEntry<T>(val copy: Int, val item: T)
  * The ticker only renders [items]; all data loading stays with the caller. [key] must be stable
  * for an item's identity (e.g. its symbol): it is the LazyRow key and the signal for re-measuring
  * when the set of items changes. [itemWidthFraction] sizes cards against the bounded row viewport
- * when supplied, and otherwise lets their content determine the width.
+ * when supplied, and otherwise lets their content determine the width. Pass null for [onItemClick]
+ * when the content is already interactive, so each item has only one accessibility action.
  */
 @Composable
 fun <T> AutoTicker(
@@ -128,11 +129,12 @@ fun <T> AutoTicker(
     key: (T) -> Any,
     speedDpPerSec: Float,
     enabled: Boolean,
-    onItemClick: (T) -> Unit,
+    onItemClick: ((T) -> Unit)?,
     modifier: Modifier = Modifier,
     height: androidx.compose.ui.unit.Dp = TickerHeight,
     contentPadding: PaddingValues = PaddingValues(),
     itemWidthFraction: Float? = null,
+    itemSpacing: androidx.compose.ui.unit.Dp = 8.dp,
     itemContent: @Composable (T) -> Unit,
 ) {
     val density = LocalDensity.current.density
@@ -218,13 +220,14 @@ fun <T> AutoTicker(
         state = listState,
         modifier = modifier.height(height).then(pauseOnTouch),
         contentPadding = contentPadding,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(itemSpacing),
     ) {
         items(entries, key = { entry -> "${entry.copy}:${key(entry.item)}" }) { entry ->
             val width = if (itemWidthFraction != null) Modifier.fillParentMaxWidth(itemWidthFraction) else Modifier
+            val itemModifier = width.fillMaxHeight()
             Box(
-                width.fillMaxHeight()
-                    .clickable(role = Role.Button) { onItemClick(entry.item) },
+                if (onItemClick == null) itemModifier
+                else itemModifier.clickable(role = Role.Button) { onItemClick(entry.item) },
             ) {
                 itemContent(entry.item)
             }

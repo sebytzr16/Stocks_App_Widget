@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import io.github.sebytzr16.stockwidget.core.Settings
 import io.github.sebytzr16.stockwidget.core.ThemeMode
+import io.github.sebytzr16.stockwidget.ui.components.LocalHapticsEnabled
 import io.github.sebytzr16.stockwidget.ui.components.LocalReducedMotion
 import io.github.sebytzr16.stockwidget.ui.components.rememberReducedMotionSetting
 
@@ -67,14 +68,17 @@ private val LightColors = lightColorScheme(
     primaryContainer = Color(0xFFD4ECEA), onPrimaryContainer = Color(0xFF0A4747),
     secondary = Color(0xFF0F6E6E), onSecondary = Color(0xFFFFFFFF),
     secondaryContainer = Color(0xFFD4ECEA), onSecondaryContainer = Color(0xFF0A4747),
-    background = Color(0xFFFAFAF9), onBackground = Color(0xFF141615),
-    surface = Color(0xFFFAFAF9), onSurface = Color(0xFF141615),
+    // Page is a soft grey and cards are white, so cards separate by tone and a hairline.
+    background = Color(0xFFF3F3F1), onBackground = Color(0xFF141615),
+    surface = Color(0xFFF3F3F1), onSurface = Color(0xFF141615),
     surfaceVariant = Color(0xFFF0F0EE), onSurfaceVariant = Color(0xFF575C5A),
     surfaceTint = Color(0xFF0F6E6E),
     surfaceContainerLowest = Color(0xFFFFFFFF), surfaceContainerLow = Color(0xFFF5F5F3),
-    surfaceContainer = Color(0xFFF0F0EE), surfaceContainerHigh = Color(0xFFE6E7E4),
+    surfaceContainer = Color(0xFFFFFFFF), surfaceContainerHigh = Color(0xFFE9EAE7),
     surfaceContainerHighest = Color(0xFFDFE0DD),
-    outline = Color(0xFFD4D6D3), outlineVariant = Color(0xFFE7E8E5),
+    // outline is 3:1 against the page so unselected chip and field borders stay visible;
+    // outlineVariant is the card hairline and divider tone.
+    outline = Color(0xFF8A8F8D), outlineVariant = Color(0xFFD3D5D0),
     inverseSurface = Color(0xFF2B2F2E), inverseOnSurface = Color(0xFFF1F2F1), inversePrimary = Color(0xFF8EDBD6),
     error = Color(0xFFC42B2F), onError = Color(0xFFFFFFFF),
     scrim = Color(0xFF141615),
@@ -175,27 +179,62 @@ fun StockTheme(settings: Settings, content: @Composable () -> Unit) {
         else -> LightPalette
     }
     val reducedMotion = rememberReducedMotionSetting()
-    CompositionLocalProvider(LocalPalette provides palette, LocalReducedMotion provides reducedMotion) {
+    CompositionLocalProvider(
+        LocalPalette provides palette,
+        LocalReducedMotion provides reducedMotion,
+        LocalHapticsEnabled provides settings.hapticsEnabled,
+    ) {
         MaterialTheme(colorScheme = colors, typography = AppTypography, content = content)
     }
 }
 
+/**
+ * The hairline that separates a card from the page: pure black needs it because cards are barely
+ * lighter than the background, and the light theme uses a fainter one on its white cards.
+ * Regular dark cards separate by tone alone.
+ */
 @Composable
-internal fun blackCardBorder(): BorderStroke? =
-    if (MaterialTheme.colorScheme.background == Color.Black) {
-        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-    } else null
+internal fun cardBorder(): BorderStroke? {
+    val scheme = MaterialTheme.colorScheme
+    return when {
+        scheme.background == Color.Black -> BorderStroke(1.dp, scheme.outlineVariant)
+        !LocalPalette.current.dark -> BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.6f))
+        else -> null
+    }
+}
 
-private val lightCategories = listOf(
-    Color(0xFF0F6E6E), Color(0xFF3A7BD5), Color(0xFF8A5CF6), Color(0xFFD97706),
-    Color(0xFFC42B2F), Color(0xFF12783A), Color(0xFF0891B2), Color(0xFFDB2777),
-    Color(0xFF65A30D), Color(0xFF7C3AED), Color(0xFFEA580C), Color(0xFF475569),
+/** Kept for existing call sites; now also draws the light theme's card hairline. */
+@Composable
+internal fun blackCardBorder(): BorderStroke? = cardBorder()
+
+/*
+ * The shared categorical chart palette: 8 colours for the donut, allocation and sector bars,
+ * built on the Okabe-Ito colour-blind-safe set (blue, vermillion, green, rose, amber, sky,
+ * violet, slate). Light colours keep >= 3:1 on light surfaces; dark ones are lifted for dark
+ * surfaces. Index with `i % size`; read it through [chartPalette].
+ */
+private val lightChartColors = listOf(
+    Color(0xFF0072B2), Color(0xFFD55E00), Color(0xFF009E73), Color(0xFFB8558A),
+    Color(0xFFC98A00), Color(0xFF3A9BD5), Color(0xFF6F52C4), Color(0xFF59636E),
 )
 
-private val darkCategories = listOf(
-    Color(0xFF5CC8C3), Color(0xFF80B6FF), Color(0xFFB79CFF), Color(0xFFFFBB66),
-    Color(0xFFF2706F), Color(0xFF45C97A), Color(0xFF52CDEB), Color(0xFFFF86C1),
-    Color(0xFFA3CE60), Color(0xFFCD85FF), Color(0xFFFF9066), Color(0xFFA9B8CA),
+private val darkChartColors = listOf(
+    Color(0xFF4FA3E0), Color(0xFFFF8A4D), Color(0xFF2FCB9C), Color(0xFFE59BC4),
+    Color(0xFFFFC247), Color(0xFF7CCBF5), Color(0xFFA58BF0), Color(0xFFA3AEBB),
 )
 
+/** Extra, less distinct tones used only when a chart has more than 8 slices. */
+private val lightCategories = lightChartColors +
+    listOf(Color(0xFF0F6E6E), Color(0xFF65A30D), Color(0xFFDB2777), Color(0xFF7C3AED))
+private val darkCategories = darkChartColors +
+    listOf(Color(0xFF5CC8C3), Color(0xFFA3CE60), Color(0xFFFF86C1), Color(0xFFCD85FF))
+
+/** The 8-colour categorical chart palette for this theme. */
+val Palette.chartColors: List<Color> get() = if (dark) darkChartColors else lightChartColors
+
+/** The current theme's 8-colour categorical chart palette (donut, allocation and sector bars). */
+@Composable
+fun chartPalette(): List<Color> = LocalPalette.current.chartColors
+
+/** Chart slice colours: the 8-colour palette first, then a few extra tones for very long lists. */
 internal val Palette.categories: List<Color> get() = if (dark) darkCategories else lightCategories

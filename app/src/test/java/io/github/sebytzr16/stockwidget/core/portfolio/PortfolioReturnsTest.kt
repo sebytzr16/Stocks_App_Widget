@@ -14,6 +14,50 @@ class PortfolioReturnsTest {
         PortfolioHistoryPoint(start.plusDays(days), value?.toBigDecimal(), contributions.toBigDecimal(), value != null)
 
     @Test
+    fun negativeAnnualRate() {
+        val flows = listOf(start to (-100).toBigDecimal(), start.plusDays(365) to 50.toBigDecimal())
+        assertEquals(-0.5, PortfolioReturns.xirr(flows)!!, 1e-10)
+    }
+
+    @Test
+    fun calculateIncludesExactlyThirtyDays() {
+        val short = PortfolioReturns.calculate(listOf(day(0, "100"), day(29, "100")))
+        assertNull(short.xirr)
+        assertEquals(PortfolioReturnIssue.NOT_ENOUGH_HISTORY, short.xirrIssue)
+        val eligible = PortfolioReturns.calculate(listOf(day(0, "100"), day(30, "100")))
+        assertEquals(0.0, eligible.xirr!!, 1e-10)
+        assertNull(eligible.xirrIssue)
+    }
+
+    @Test
+    fun shortHistoryTakesPrecedenceOverTotalLoss() {
+        val result = PortfolioReturns.calculate(listOf(day(0, "100"), day(29, "0")))
+        assertNull(result.xirr)
+        assertEquals(PortfolioReturnIssue.NOT_ENOUGH_HISTORY, result.xirrIssue)
+    }
+
+    @Test
+    fun noReturnWhenInvestorCashFlowsHaveNoRoot() {
+        // -100, +50, -100: even with a positive discount factor the NPV stays negative.
+        val result = PortfolioReturns.calculate(listOf(
+            day(0, "100", "100"), day(365, "100", "50"), day(730, "100", "250"),
+        ))
+        assertNull(result.xirr)
+        assertEquals(PortfolioReturnIssue.NO_RETURN, result.xirrIssue)
+    }
+
+    @Test
+    fun calculateDistinguishesExcessiveRateAndTotalLoss() {
+        fun annual(end: String) = PortfolioReturns.calculate(listOf(day(0, "100"), day(365, end)))
+        val excessive = annual("10101")
+        assertNull(excessive.xirr)
+        assertEquals(PortfolioReturnIssue.OUT_OF_RANGE, excessive.xirrIssue)
+        val loss = annual("0")
+        assertNull(loss.xirr)
+        assertEquals(PortfolioReturnIssue.TOTAL_LOSS, loss.xirrIssue)
+    }
+
+    @Test
     fun twrCompoundsDailyGainsAfterRemovingDepositsAndAddingWithdrawals() {
         val result = PortfolioReturns.calculate(listOf(
             day(0, "100", "100"),

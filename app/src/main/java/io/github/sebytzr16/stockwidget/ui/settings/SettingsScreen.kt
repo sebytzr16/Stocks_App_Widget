@@ -152,6 +152,12 @@ fun SettingsScreen(
                             update { it.copy(dynamicColor = on) }
                         }
                     }
+                    RowDivider()
+                    SwitchRow(
+                        stringResource(R.string.haptic_feedback),
+                        stringResource(R.string.haptic_feedback_hint),
+                        s.hapticsEnabled,
+                    ) { on -> update { it.copy(hapticsEnabled = on) } }
                 }
 
                 Group(stringResource(R.string.group_market)) {
@@ -168,10 +174,6 @@ fun SettingsScreen(
                         s.indices.joinToString(", ") { Indices.short(it) ?: it.removePrefix("^") }.ifEmpty { stringResource(R.string.indices_hidden) },
                         onClick = { dialog = "indices" },
                     )
-                    RowDivider()
-                    SwitchRow(stringResource(R.string.index_ticker), stringResource(R.string.index_ticker_hint), s.indexTickerEnabled) { on ->
-                        update { it.copy(indexTickerEnabled = on) }
-                    }
                     RowDivider()
                     SwitchRow(stringResource(R.string.extended_hours), stringResource(R.string.extended_hours_hint), s.extendedHours) { on ->
                         update { it.copy(extendedHours = on) }
@@ -194,6 +196,10 @@ fun SettingsScreen(
                 }
 
                 Group(stringResource(R.string.group_movers)) {
+                    SwitchRow(stringResource(R.string.index_ticker), stringResource(R.string.index_ticker_hint), s.indexTickerEnabled) { on ->
+                        update { it.copy(indexTickerEnabled = on) }
+                    }
+                    RowDivider()
                     SwitchRow(stringResource(R.string.movers_title), stringResource(R.string.movers_hint), s.moversEnabled) { on ->
                         update { it.copy(moversEnabled = on) }
                     }
@@ -201,8 +207,8 @@ fun SettingsScreen(
                         RowDivider()
                         ValueRow(
                             stringResource(R.string.movers_categories),
-                            stringResource(R.string.movers_categories_hint),
-                            moversSummary,
+                            stringResource(R.string.movers_categories_summary, moversSummary),
+                            value = null,
                             onClick = { dialog = "moversCategories" },
                         )
                     }
@@ -410,12 +416,12 @@ private fun CurrencyDialog(current: String, onPick: (String) -> Unit, onDismiss:
     val state = rememberLazyListState(initialFirstVisibleItemIndex = (Currencies.HOME_CHOICES.indexOf(current) - 2).coerceAtLeast(0))
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.home_currency)) },
+        title = { Text(stringResource(R.string.home_currency), style = MaterialTheme.typography.titleMedium) },
         text = {
             LazyColumn(state = state, modifier = Modifier.heightIn(max = 420.dp)) {
                 items(Currencies.HOME_CHOICES, key = { it }) { code ->
                     Row(
-                        Modifier.fillMaxWidth().heightIn(min = 40.dp)
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp)
                             .selectable(selected = code == current, onClick = { onPick(code) }, role = Role.RadioButton),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -443,7 +449,7 @@ internal fun MoversCategoriesDialog(current: List<MoverCategory>, onSave: (List<
     val picked = remember { mutableStateListOf<MoverCategory>().apply { addAll(current) } }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.movers_categories)) },
+        title = { Text(stringResource(R.string.movers_categories), style = MaterialTheme.typography.titleMedium) },
         text = {
             Column {
                 Text(
@@ -455,7 +461,7 @@ internal fun MoversCategoriesDialog(current: List<MoverCategory>, onSave: (List<
                 MoverCategory.entries.forEach { category ->
                     val on = category in picked
                     Row(
-                        Modifier.fillMaxWidth().heightIn(min = 40.dp).toggleable(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
                             value = on,
                             role = Role.Checkbox,
                             onValueChange = { if (it) picked.add(category) else picked.remove(category) },
@@ -482,7 +488,7 @@ internal fun MoversCategoriesDialog(current: List<MoverCategory>, onSave: (List<
 private fun WatchColumnDialog(current: WatchColumn, onPick: (WatchColumn) -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.watch_column_title)) },
+        title = { Text(stringResource(R.string.watch_column_title), style = MaterialTheme.typography.titleMedium) },
         text = {
             Column(Modifier.selectableGroup()) {
                 Text(
@@ -493,7 +499,7 @@ private fun WatchColumnDialog(current: WatchColumn, onPick: (WatchColumn) -> Uni
                 )
                 WatchColumn.entries.forEach { column ->
                     Row(
-                        Modifier.fillMaxWidth().heightIn(min = 40.dp)
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp)
                             .selectable(selected = column == current, onClick = { onPick(column) }, role = Role.RadioButton),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -534,13 +540,13 @@ private fun QuietHourDialog(
     val currentMinutes = current.mod(24 * 60)
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(title) },
+        title = { Text(title, style = MaterialTheme.typography.titleMedium) },
         text = {
             LazyColumn(Modifier.heightIn(max = 420.dp)) {
                 items((0..23).toList()) { hour ->
                     val selected = currentMinutes == hour * 60
                     Row(
-                        Modifier.fillMaxWidth().heightIn(min = 40.dp)
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp)
                             .selectable(
                                 selected = selected,
                                 onClick = { onPick(hour * 60) },
@@ -550,7 +556,7 @@ private fun QuietHourDialog(
                     ) {
                         RadioButton(selected = selected, onClick = null)
                         Spacer(Modifier.width(12.dp))
-                        Text(String.format(Locale.US, "%02d:00", hour), style = MaterialTheme.typography.bodyLarge)
+                        Text(String.format(Locale.US, "%02d:00", hour), style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"))
                     }
                 }
             }

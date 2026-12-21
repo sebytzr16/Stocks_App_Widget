@@ -8,7 +8,7 @@ import kotlin.math.exp
 import kotlin.math.expm1
 import kotlin.math.ln1p
 
-enum class PortfolioReturnIssue { NOT_ENOUGH_HISTORY, MISSING_CASH_FLOWS, NO_RETURN }
+enum class PortfolioReturnIssue { NOT_ENOUGH_HISTORY, MISSING_CASH_FLOWS, NO_RETURN, OUT_OF_RANGE, TOTAL_LOSS }
 
 data class PortfolioPerformance(
     /** Returns as fractions, e.g. 0.05 for 5%. */
@@ -60,14 +60,29 @@ object PortfolioReturns {
         if (first == last) {
             val issue = if (interrupted) PortfolioReturnIssue.MISSING_CASH_FLOWS
                 else PortfolioReturnIssue.NOT_ENOUGH_HISTORY
-            return PortfolioPerformance(twrIssue = issue, xirrIssue = issue)
+            val dated = hasEnoughHistory(points.first().date, points[last].date)
+            return PortfolioPerformance(
+                twrIssue = issue,
+                xirrIssue = if (dated) issue else PortfolioReturnIssue.NOT_ENOUGH_HISTORY,
+            )
         }
         val window = points.subList(first, last + 1)
         if (window.any { (it.marketValue?.signum() ?: 0) < 0 }) return PortfolioPerformance()
         val chain = growthChain(window)
         val twr = chain.finalFactor?.takeIf { chain.invested }?.subtract(BigDecimal.ONE)
-        val flows = netFlows(investorFlows(window).orEmpty())
-        val xirr = solveXirr(flows)
+        val investorCash = investorFlows(window)
+        val flows = netFlows(investorCash.orEmpty())
+        // Netting drops a zero terminal balance. For a complete loss the last
+        // valuation still dates the loss, even though it contributes no cash.
+        val totalLoss = window.last().marketValue?.signum() == 0 &&
+            flows.isNotEmpty() && flows.all { it.value.signum() < 0 }
+        val enoughHistory = when {
+            investorCash == null -> hasEnoughHistory(window.first().date, window.last().date)
+            totalLoss -> hasEnoughHistory(flows.first().key, window.last().date)
+            else -> hasEnoughHistory(flows)
+        }
+        var aboveLimit = false
+        val xirr = solveXirr(flows) { aboveLimit = true }
         return PortfolioPerformance(
             twr = twr,
             xirr = xirr,
@@ -78,9 +93,11 @@ object PortfolioReturns {
             },
             xirrIssue = when {
                 xirr != null -> null
-                !hasEnoughHistory(flows) -> PortfolioReturnIssue.NOT_ENOUGH_HISTORY
-                chain.invested -> PortfolioReturnIssue.NO_RETURN
-                else -> PortfolioReturnIssue.NOT_ENOUGH_HISTORY
+                !enoughHistory -> PortfolioReturnIssue.NOT_ENOUGH_HISTORY
+                investorCash == null -> PortfolioReturnIssue.MISSING_CASH_FLOWS
+                totalLoss -> PortfolioReturnIssue.TOTAL_LOSS
+                aboveLimit -> PortfolioReturnIssue.OUT_OF_RANGE
+                else -> PortfolioReturnIssue.NO_RETURN
             },
             shortened = first != 0 || last != points.lastIndex,
             from = window.first().date,
@@ -174,9 +191,14 @@ object PortfolioReturns {
 
     // A long chart window can have only a few days of actual investment.
     private fun hasEnoughHistory(flows: List<Map.Entry<LocalDate, BigDecimal>>) =
-        flows.isNotEmpty() && flows.last().key.toEpochDay() - flows.first().key.toEpochDay() >= 30
+        flows.isNotEmpty() && hasEnoughHistory(flows.first().key, flows.last().key)
 
-    private fun solveXirr(flows: List<Map.Entry<LocalDate, BigDecimal>>): Double? {
+    private fun hasEnoughHistory(start: LocalDate, end: LocalDate) = end.toEpochDay() - start.toEpochDay() >= 30
+
+    private fun solveXirr(
+        flows: List<Map.Entry<LocalDate, BigDecimal>>,
+        onAboveLimit: () -> Unit = {},
+    ): Double? {
         if (!hasEnoughHistory(flows)) return null
         if (flows.none { it.value.signum() < 0 } || flows.none { it.value.signum() > 0 }) return null
         val scale = flows.maxOf { it.value.abs() }
@@ -252,6 +274,9 @@ object PortfolioReturns {
             rightValue = nextRightValue
             step = (step * 1.5).coerceAtMost(4.0)
         }
+        // At infinite positive rates only the first flow remains. Opposite signs
+        // guarantee a root beyond the cap, unlike a generic failure to converge.
+        if ((rightValue < 0.0) != (amounts.first() < 0.0)) onAboveLimit()
         return null
     }
 }

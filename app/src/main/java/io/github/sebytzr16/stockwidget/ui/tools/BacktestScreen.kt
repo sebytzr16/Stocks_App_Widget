@@ -178,7 +178,7 @@ fun BacktestScreen(vm: AppViewModel, onBack: () -> Unit) {
     if (picker) {
         AlertDialog(
             onDismissRequest = { picker = false },
-            title = { Text(stringResource(R.string.backtest_symbol)) },
+            title = { Text(stringResource(R.string.backtest_symbol), style = MaterialTheme.typography.titleMedium) },
             text = {
                 LazyColumn(Modifier.heightIn(max = 400.dp)) {
                     items(candidates, key = { it }) { candidate ->

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -38,6 +39,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import io.github.sebytzr16.stockwidget.ui.components.rememberAppHaptics
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -116,14 +118,24 @@ fun SearchScreen(vm: AppViewModel, onBack: () -> Unit, onOpen: (String) -> Unit)
                     }
                 }
                 ui.failed -> item(key = "offline") {
-                    Message(
-                        stringResource(R.string.search_offline_title),
-                        stringResource(R.string.search_offline_text),
-                        action = { TextButton(onClick = vm::retrySearch) { Text(stringResource(R.string.retry)) } },
-                    )
+                    androidx.compose.foundation.layout.Box(
+                        Modifier.fillParentMaxSize().padding(horizontal = 16.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Message(
+                            stringResource(R.string.search_offline_title),
+                            stringResource(R.string.search_offline_text),
+                            action = { TextButton(onClick = vm::retrySearch) { Text(stringResource(R.string.retry)) } },
+                        )
+                    }
                 }
                 !ui.loading && ui.query.isNotEmpty() && ui.results.isEmpty() -> item(key = "none") {
-                    Message(stringResource(R.string.search_none_title, ui.query), stringResource(R.string.search_none_text))
+                    androidx.compose.foundation.layout.Box(
+                        Modifier.fillParentMaxSize().padding(horizontal = 16.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Message(stringResource(R.string.search_none_title, ui.query), stringResource(R.string.search_none_text))
+                    }
                 }
                 else -> Unit
             }
@@ -133,6 +145,7 @@ fun SearchScreen(vm: AppViewModel, onBack: () -> Unit, onOpen: (String) -> Unit)
                     added = r.symbol in tracked,
                     onAdd = { vm.add(r) },
                     onOpen = { onOpen(r.symbol) },
+                    modifier = Modifier.animateItem(),
                 )
             }
         }
@@ -140,12 +153,16 @@ fun SearchScreen(vm: AppViewModel, onBack: () -> Unit, onOpen: (String) -> Unit)
 }
 
 @Composable
-private fun ResultRow(result: SearchResult, added: Boolean, onAdd: () -> Unit, onOpen: () -> Unit) {
+private fun ResultRow(result: SearchResult, added: Boolean, onAdd: () -> Unit, onOpen: () -> Unit, modifier: Modifier = Modifier) {
     val palette = LocalPalette.current
+    val haptics = rememberAppHaptics()
     Row(
-        Modifier.fillMaxWidth()
-            .clickable { onOpen() }
-            .heightIn(min = 40.dp)
+        modifier.fillMaxWidth()
+            .clickable {
+                haptics.tap()
+                onOpen()
+            }
+            .heightIn(min = 48.dp)
             .padding(start = 20.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -175,7 +192,10 @@ private fun ResultRow(result: SearchResult, added: Boolean, onAdd: () -> Unit, o
                 AppIcon(R.drawable.ic_check, stringResource(R.string.in_list, displaySymbol(result.symbol)), tint = palette.up)
             }
         } else {
-            FilledTonalIconButton(onClick = onAdd, shape = CircleShape, colors = IconButtonDefaults.filledTonalIconButtonColors()) {
+            FilledTonalIconButton(onClick = {
+                haptics.tap()
+                onAdd()
+            }, shape = CircleShape, colors = IconButtonDefaults.filledTonalIconButtonColors()) {
                 AppIcon(R.drawable.ic_add, stringResource(R.string.add_symbol, displaySymbol(result.symbol)), Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
             }
         }
@@ -184,7 +204,13 @@ private fun ResultRow(result: SearchResult, added: Boolean, onAdd: () -> Unit, o
 
 @Composable
 private fun Message(title: String, text: String, action: (@Composable () -> Unit)? = null) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 40.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        AppIcon(R.drawable.ic_search, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.size(12.dp))
         Text(title, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center)
         Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 6.dp))
         action?.invoke()

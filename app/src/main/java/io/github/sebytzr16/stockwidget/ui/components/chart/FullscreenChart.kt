@@ -139,7 +139,8 @@ fun FullscreenChart(
                         }
                     }
                 }
-                key(symbol, active, range.takeIf { active == null }) {
+                // Keep StockChart composed across inline ranges so it can fade the old plot.
+                key(symbol, active) {
                     TradingChart(
                         inline = chart,
                         onRetry = onRetry,
@@ -217,7 +218,7 @@ private fun TradingChart(
     alertActions: ChartAlertActions,
     modifier: Modifier = Modifier,
 ) {
-    val intervalKey = interval?.name.orEmpty()
+    val intervalKey = interval?.name ?: range.name
     var trading by remember { mutableStateOf<ChartLoad>(ChartLoad.Loading) }
     // The window and the pages loaded so far outlive a rotation, so the chart reopens as it was.
     var viewport by rememberSaveable(intervalKey, stateSaver = ChartViewportSaver) { mutableStateOf<ChartViewport?>(null) }

@@ -8,7 +8,9 @@ import io.github.sebytzr16.stockwidget.core.AlertKind
 import io.github.sebytzr16.stockwidget.core.Countdown
 import io.github.sebytzr16.stockwidget.core.Currencies
 import io.github.sebytzr16.stockwidget.core.DataStatus
+import io.github.sebytzr16.stockwidget.core.ExchangeCalendar
 import io.github.sebytzr16.stockwidget.core.ExchangeCalendars
+import io.github.sebytzr16.stockwidget.core.Exchanges
 import io.github.sebytzr16.stockwidget.core.Fmt
 import io.github.sebytzr16.stockwidget.core.Holding
 import io.github.sebytzr16.stockwidget.core.IndexTickerSpeed
@@ -34,6 +36,7 @@ import io.github.sebytzr16.stockwidget.core.activeWatchlist
 import io.github.sebytzr16.stockwidget.core.alerts.AlertEngine
 import io.github.sebytzr16.stockwidget.core.countdownTo
 import io.github.sebytzr16.stockwidget.core.displaySymbol
+import io.github.sebytzr16.stockwidget.core.exchangeZone
 import io.github.sebytzr16.stockwidget.core.fundamentals.Fundamentals
 import io.github.sebytzr16.stockwidget.core.moversFor
 import io.github.sebytzr16.stockwidget.core.moversKey
@@ -42,7 +45,6 @@ import io.github.sebytzr16.stockwidget.core.quoteDataStatus
 import io.github.sebytzr16.stockwidget.core.resolveWidgetSymbols
 import io.github.sebytzr16.stockwidget.core.sessionStatus
 import io.github.sebytzr16.stockwidget.core.widget.WidgetConfig
-import io.github.sebytzr16.stockwidget.ui.components.pricePosition
 import java.time.Instant
 import kotlin.math.roundToInt
 
@@ -66,7 +68,10 @@ data class StockRow(
     val holding: String?,
     val positionWarning: String?,
     val spark: List<Double>,
-    val dayPosition: Float? = null,
+    /** Today's change as a signed amount, e.g. "+$9.03"; empty while unknown. */
+    val changeAmount: String = "",
+    /** Today's change as a signed percent, e.g. "+2.75%"; empty while unknown. */
+    val changePercent: String = "",
 )
 
 /** A row in edit mode: no prices, so a refresh never disturbs a drag in progress. */
@@ -126,6 +131,98 @@ data class PortfolioUi(
     val holdings: Int = 0,
 )
 
+data class HomeMarket(val key: String, val text: String, val open: Boolean, val progress: Float?)
+
+internal data class FollowedMarket(val key: String, val exchange: String, val session: SessionStatus) {
+    val open: Boolean get() = session.phase == MarketPhase.OPEN || session.phase == MarketPhase.ALWAYS
+}
+
+// Some index feeds report the index publisher instead of a trading venue.
+private fun indexVenue(symbol: String): String? = when (symbol) {
+    "^GSPC", "^IXIC", "^DJI", "^RUT", "^VIX" -> "NYSE"
+    "^GSPTSE" -> "TSX"
+    "^FTSE" -> "LSE"
+    "^GDAXI" -> "XETRA"
+    "^FCHI" -> "PAR"
+    "^N225" -> "TYO"
+    "^HSI" -> "HKG"
+    "^AXJO" -> "ASX"
+    "^IBEX" -> "MCE"
+    "^BSESN", "^NSEI" -> "NSI"
+    "000001.SS" -> "SHH"
+    "FTSEMIB.MI" -> "MIL"
+    else -> null
+}
+
+private fun sessionKey(quote: Quote, calendar: ExchangeCalendar?): String {
+    if (calendar != null) return "${calendar.zone}/${calendar.open}/${calendar.close}"
+    val session = quote.regular ?: return quote.exchange.uppercase()
+    val zone = exchangeZone(quote)
+    fun localTime(ms: Long) = Instant.ofEpochMilli(ms).atZone(zone).toLocalTime()
+    return "$zone/${localTime(session.start)}/${localTime(session.end)}"
+}
+
+/** One clock per local trading schedule, with stable follow order within each open/closed group. */
+internal fun followedMarkets(user: UserData, market: MarketData, now: Long): List<FollowedMarket> {
+    val symbols = buildSet {
+        addAll(user.settings.indices)
+        user.watchlists.forEach { addAll(it.symbols) }
+        addAll(user.holdings.keys)
+    }
+    val representatives = linkedMapOf<String, Quote>()
+    for (symbol in symbols) {
+        val cached = market.quotes[symbol]
+        if (symbol == "BTC-USD" || cached?.isCrypto == true ||
+            cached?.exchange.equals("CCC", true) || cached?.exchange.equals("Crypto", true)) {
+            representatives["CCC"] = cached ?: Quote(symbol, type = "CRYPTOCURRENCY")
+            continue
+        }
+        val venue = indexVenue(symbol)
+        val quote = when {
+            cached == null -> continue
+            venue != null && ExchangeCalendars.forQuote(cached) == null -> cached.copy(exchange = venue)
+            else -> cached
+        }
+        val calendar = ExchangeCalendars.forQuote(quote)
+        if (calendar == null && quote.regular == null) continue
+        val key = sessionKey(quote, calendar)
+        val previous = representatives[key]
+        // Prefer the venue calendar (holidays and early closes), then the freshest session.
+        val prefer = when {
+            previous == null -> true
+            (calendar == null) != (ExchangeCalendars.forQuote(previous) == null) -> calendar != null
+            quote.regular == null -> false
+            else -> previous.regular == null || quote.fetchedAt > previous.fetchedAt
+        }
+        if (prefer) representatives[key] = quote
+    }
+    val instant = Instant.ofEpochMilli(now)
+    return representatives.map { (key, quote) ->
+        val calendar = ExchangeCalendars.forQuote(quote)
+        val exchange = when {
+            key == "CCC" -> key
+            calendar == ExchangeCalendars.toronto -> "TSX"
+            calendar != null -> calendar.id
+            quote.isIndex || quote.exchange.isBlank() -> quote.exchangeZone.orEmpty().substringAfterLast('/').replace('_', ' ')
+            else -> quote.exchange
+        }
+        val status = when {
+            key == "CCC" -> SessionStatus(MarketPhase.ALWAYS)
+            calendar != null -> sessionStatus(instant, calendar, quote)
+            else -> {
+                val hours = MarketHours.status(quote, now)
+                SessionStatus(hours.phase, hours.until?.let(Instant::ofEpochMilli))
+            }
+        }
+        // A post-market deadline is the end of extended trading, not the next opening bell.
+        val regular = if (status.phase == MarketPhase.POST) {
+            val next = calendar?.nextRegularOpen(now) ?: MarketHours.status(quote.copy(post = null), now).until
+            SessionStatus(MarketPhase.CLOSED, next?.let(Instant::ofEpochMilli))
+        } else status
+        FollowedMarket(key, exchange, regular)
+    }.sortedByDescending { it.open }
+}
+
 data class HomeUi(
     val rows: List<StockRow> = emptyList(),
     /** The list in its saved order (pinned first), for edit mode. */
@@ -135,10 +232,7 @@ data class HomeUi(
     val indexTickerSpeed: IndexTickerSpeed = IndexTickerSpeed.SLOW,
     val portfolio: PortfolioUi? = null,
     val portfolioWarning: String? = null,
-    val status: String? = null,
-    val statusPhase: MarketPhase? = null,
-    /** Fraction (0..1) through the regular session while it trades, in 1% steps; null when closed. */
-    val statusProgress: Float? = null,
+    val markets: List<HomeMarket> = emptyList(),
     val updated: String? = null,
     val lastError: String? = null,
     val refreshing: Boolean = false,
@@ -242,6 +336,24 @@ object Ui {
         return u.orderedWatchItems(m, listed)
     }
 
+    /** Only Home draws the cached intraday sample. News keeps the quote and trend. */
+    internal fun tickerChip(symbol: String, quote: Quote?, index: Boolean): IndexChip {
+        val q = quote?.takeIf { it.hasPrice }
+        val name = if (index) Indices.short(symbol) ?: q?.name else null
+        val priceQuote = q?.takeIf { index }
+        return IndexChip(
+            symbol = symbol,
+            name = name?.takeIf { it.isNotBlank() } ?: displaySymbol(symbol),
+            value = priceQuote?.let { Fmt.number(it.price, Fmt.priceDecimals(it.price, it.priceHint)) } ?: Fmt.UNAVAILABLE,
+            priceValue = priceQuote?.price,
+            change = Fmt.percent(q?.changePercent),
+            up = q?.isUp ?: true,
+            hasPrice = q != null,
+            spark = if (index) q?.intraday?.map { it.price }.orEmpty() else emptyList(),
+            holidayHint = index && q != null && !q.isCrypto && !q.isCurrency && !MarketHours.holidaysCovered(q),
+        )
+    }
+
     fun home(context: Context, u: UserData, m: MarketData, refreshing: Boolean, now: Long): HomeUi {
         val settings = u.settings
         val listed = u.activeWatchItems()
@@ -252,19 +364,8 @@ object Ui {
             .map { EditItem(it.symbol, displaySymbol(it.symbol), it.name, it.pinned) }
         // One chip per chosen index, even before its quote arrives: dropping it would make the
         // row appear or disappear and shift the whole list.
-        val indices = settings.indices.distinct().map { s ->
-            val q = m.quotes[s]?.takeIf { it.hasPrice }
-            IndexChip(
-                symbol = s,
-                name = Indices.short(s) ?: q?.name ?: displaySymbol(s),
-                value = q?.let { Fmt.number(it.price, Fmt.priceDecimals(it.price, it.priceHint)) } ?: Fmt.UNAVAILABLE,
-                priceValue = q?.takeIf { it.hasPrice }?.price,
-                change = Fmt.percent(q?.changePercent),
-                up = q?.isUp ?: true,
-                hasPrice = q != null,
-                spark = q?.intraday?.map { it.price }.orEmpty(),
-                holidayHint = q != null && !q.isCrypto && !q.isCurrency && !MarketHours.holidaysCovered(q),
-            )
+        val indices = settings.indices.distinct().map { symbol ->
+            tickerChip(symbol, m.quotes[symbol], index = true)
         }
         val summary = Portfolio.summarize(u.holdings, m.quotes, m.fx, settings.homeCurrency)
         val portfolioWarning = positionWarning(context, u.holdings.values)
@@ -288,12 +389,6 @@ object Ui {
                 holdings = it.countedHoldingCount,
             )
         }
-        val primary = primaryQuote(u.items, m)
-        val session = primary?.let { q ->
-            ExchangeCalendars.forQuote(q)?.let { sessionStatus(Instant.ofEpochMilli(now), it, q) }
-        }
-        // Unknown exchanges (no calendar) keep the quote-only status without a progress bar.
-        val status = if (session == null) primary?.let { MarketHours.status(it, now) } else null
         val movers = if (settings.moversEnabled) {
             moversFor(m.movers, settings.moversRegion, settings.moversCategories).map { snap ->
                 MoversUi(
@@ -323,11 +418,12 @@ object Ui {
             indexTickerSpeed = settings.indexTickerSpeed,
             portfolio = portfolio,
             portfolioWarning = portfolioWarning,
-            status = if (primary == null) null
-            else if (session != null) sessionText(context, primary, session, now)
-            else status?.let { statusText(context, primary, it.phase, it.until, now, withExchange = true) },
-            statusPhase = session?.phase ?: status?.phase,
-            statusProgress = session?.progress?.let { (it * 100f).roundToInt() / 100f },
+            markets = followedMarkets(u, m, now).map { market ->
+                HomeMarket(
+                    market.key, sessionText(context, market, now), market.open,
+                    market.session.progress?.let { (it * 100f).roundToInt() / 100f },
+                )
+            },
             updated = if (m.lastSuccess > 0L) time(context, m.lastSuccess) else null,
             lastError = m.lastError,
             refreshing = refreshing,
@@ -498,10 +594,11 @@ object Ui {
             source = sourceLabel(context, q),
             pinned = item.pinned,
             hasPrice = has,
-            dayPosition = q?.takeIf { it.hasPrice }?.let { pricePosition(it.price, it.dayLow, it.dayHigh) },
             price = if (has) Fmt.price(q!!.price, q.currency, q.priceHint) else Fmt.UNAVAILABLE,
             priceValue = if (has) q!!.price else null,
             change = if (has) Fmt.quoteChange(q!!) else Fmt.UNAVAILABLE,
+            changeAmount = if (has) Fmt.signedPrice(q!!.change, q.currency, Fmt.priceDecimals(q.price, q.priceHint)) else "",
+            changePercent = if (has) Fmt.percent(q!!.changePercent) else "",
             up = q?.isUp ?: true,
             secondary = if (has) WatchColumns.secondary(column, q, fundamentals)?.let { sec ->
                 // The day change is self-explanatory; the other columns carry a short label.
@@ -544,25 +641,18 @@ object Ui {
     private fun isPre(q: Quote): Boolean = q.regular != null && q.extTime < q.regular.start
 
     /** The home header's live line: a short countdown to the next session change. */
-    private fun sessionText(context: Context, q: Quote, status: SessionStatus, now: Long): String {
-        val until = status.until
-        val left = until?.let { countdownTo(Instant.ofEpochMilli(now), it) } ?: Countdown.UnderMinute
-        val where = q.exchange.ifBlank { context.getString(R.string.market) }
-        return when (status.phase) {
-            MarketPhase.ALWAYS -> context.getString(R.string.status_always)
-            MarketPhase.OPEN -> context.getString(R.string.session_closes_in, where, countdown(context, left))
-            MarketPhase.PRE -> context.getString(R.string.session_pre_opens_in, where, countdown(context, left))
-            MarketPhase.POST -> context.getString(R.string.session_post_closes_in, where, countdown(context, left))
-            MarketPhase.CLOSED -> when {
-                until == null -> context.getString(R.string.status_closed, where)
-                until.toEpochMilli() - now < 12 * 3_600_000L ->
-                    context.getString(R.string.session_opens_in, where, countdown(context, left))
-                else -> context.getString(
-                    R.string.status_closed_at, where,
-                    DateUtils.formatDateTime(context, until.toEpochMilli(), DateUtils.FORMAT_SHOW_WEEKDAY or DateUtils.FORMAT_ABBREV_WEEKDAY or DateUtils.FORMAT_SHOW_TIME),
-                )
-            }
+    private fun sessionText(context: Context, market: FollowedMarket, now: Long): String {
+        if (market.session.phase == MarketPhase.ALWAYS) return context.getString(R.string.session_crypto)
+        val name = when (market.exchange) {
+            ExchangeCalendars.us.id -> context.getString(R.string.session_us_markets)
+            "LSE", "TSX" -> market.exchange
+            "" -> context.getString(R.string.market)
+            else -> Exchanges.friendly(market.exchange, market.exchange)
         }
+        val until = market.session.until ?: return context.getString(R.string.status_closed, name)
+        val left = countdownTo(Instant.ofEpochMilli(now), until)
+        val format = if (market.open) R.string.status_open else R.string.session_opens_in
+        return context.getString(format, name, countdown(context, left))
     }
 
     fun statusText(context: Context, q: Quote, phase: MarketPhase, until: Long?, now: Long, withExchange: Boolean): String {
@@ -600,12 +690,6 @@ object Ui {
         val flags = if (DateUtils.isToday(t)) DateUtils.FORMAT_SHOW_TIME
         else DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH or DateUtils.FORMAT_SHOW_TIME
         return DateUtils.formatDateTime(context, t, flags)
-    }
-
-    /** The first stock-market listing in the list: whose open/closed status the header shows. */
-    private fun primaryQuote(items: List<WatchItem>, m: MarketData): Quote? {
-        val quotes = items.mapNotNull { m.quotes[it.symbol] }.filter { it.regular != null }
-        return quotes.firstOrNull { !it.isCrypto && !it.isCurrency } ?: quotes.firstOrNull()
     }
 
     /**

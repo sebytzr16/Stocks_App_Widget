@@ -100,7 +100,11 @@ class MainActivity : AppLockActivity() {
         val best = display.supportedModes
             .filter { it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight }
             .maxByOrNull { it.refreshRate } ?: return
-        window.attributes = window.attributes.apply { preferredDisplayModeId = best.modeId }
+        window.attributes = window.attributes.apply {
+            preferredDisplayModeId = best.modeId
+            // Some OEM governors honour the rate hint rather than the mode id.
+            preferredRefreshRate = best.refreshRate
+        }
     }
 
     internal fun routeFor(intent: Intent?): String? = when {

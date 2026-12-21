@@ -158,7 +158,7 @@ private fun CurrencyChooser(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.converter_currency)) },
+        title = { Text(stringResource(R.string.converter_currency), style = MaterialTheme.typography.titleMedium) },
         text = {
             if (currencies.isEmpty()) {
                 ToolsMessage(stringResource(R.string.converter_no_currencies))

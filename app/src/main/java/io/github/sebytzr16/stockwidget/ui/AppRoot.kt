@@ -3,7 +3,11 @@ package io.github.sebytzr16.stockwidget.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.fadeIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
@@ -48,6 +52,9 @@ import io.github.sebytzr16.stockwidget.R
 import io.github.sebytzr16.stockwidget.core.displaySymbol
 import io.github.sebytzr16.stockwidget.repository
 import io.github.sebytzr16.stockwidget.ui.components.AppIcon
+import io.github.sebytzr16.stockwidget.ui.components.rememberReducedMotion
+import io.github.sebytzr16.stockwidget.ui.theme.Motion
+import androidx.compose.ui.platform.LocalDensity
 import io.github.sebytzr16.stockwidget.ui.detail.AlertHistoryScreen
 import io.github.sebytzr16.stockwidget.ui.detail.DetailScreen
 import io.github.sebytzr16.stockwidget.ui.home.HomeScreen
@@ -134,6 +141,7 @@ fun AppRoot(
     val stack = rememberSaveable(saver = stackSaver) {
         listOfNotNull(Routes.HOME, pendingRoutes.lastOrNull()?.takeIf { it != Routes.HOME }).toMutableStateList()
     }
+    var forward by remember { mutableStateOf(true) }
     val states = rememberSaveableStateHolder()
     var manualInbox by rememberSaveable { mutableStateOf(false) }
 
@@ -151,17 +159,24 @@ fun AppRoot(
     }
 
     fun push(route: String) {
-        if (stack.last() != route) stack.add(route)
+        if (stack.last() != route) {
+            forward = true
+            stack.add(route)
+        }
     }
 
     fun pop() {
-        if (stack.size > 1) forget(stack.removeAt(stack.lastIndex))
+        if (stack.size > 1) {
+            forward = false
+            forget(stack.removeAt(stack.lastIndex))
+        }
     }
 
     /** Opens a stock; a new pick replaces the one on top instead of piling up. */
     fun open(symbol: String) {
         val route = Routes.detail(symbol)
         if (Routes.symbolOf(stack.last()) != null) {
+            forward = true
             val old = stack.removeAt(stack.lastIndex)
             stack.add(route)
             forget(old)
@@ -171,6 +186,7 @@ fun AppRoot(
     if (pendingRoutes.isNotEmpty()) {
         SideEffect {
             for (route in pendingRoutes) {
+                forward = route != Routes.HOME
                 val old = stack.toList()
                 stack.clear()
                 stack.add(Routes.HOME)
@@ -283,13 +299,27 @@ fun AppRoot(
         // On wide windows, home and a detail share one "panes" screen.
         val shown = if (wide && (top == Routes.HOME || Routes.symbolOf(top) != null)) PANES else top
         val listWidth = (maxWidth * 0.4f).coerceIn(340.dp, 440.dp)
+        val reducedMotion = rememberReducedMotion()
+        val slidePx = with(LocalDensity.current) { 30.dp.roundToPx() }
 
         // Keyed on the layout so a resize swaps layouts outright: animating between them would
         // compose the same screen twice.
         key(wide) {
+            // Replacements and deep links can change the route without changing stack depth.
             AnimatedContent(
                 targetState = shown,
-                transitionSpec = { fadeIn(tween(220, delayMillis = 60)) togetherWith fadeOut(tween(120)) },
+                transitionSpec = {
+                    if (reducedMotion) {
+                        EnterTransition.None togetherWith ExitTransition.None
+                    } else {
+                        val sign = if (forward) 1 else -1
+                        val enter = slideInHorizontally(tween(Motion.Medium, easing = Motion.Emphasized)) { sign * slidePx } +
+                            fadeIn(tween(Motion.Short + 100, delayMillis = 60, easing = Motion.Standard))
+                        val exit = slideOutHorizontally(tween(Motion.Medium, easing = Motion.Emphasized)) { -sign * slidePx } +
+                            fadeOut(tween(120, easing = Motion.Standard))
+                        (enter togetherWith exit).apply { targetContentZIndex = if (forward) 1f else -1f }
+                    }
+                },
                 label = "screen",
             ) { screen ->
                 if (screen == PANES) {

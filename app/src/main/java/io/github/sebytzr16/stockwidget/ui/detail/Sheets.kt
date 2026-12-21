@@ -10,12 +10,13 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -57,6 +58,7 @@ import io.github.sebytzr16.stockwidget.system.ShareCard
 import io.github.sebytzr16.stockwidget.ui.DetailUi
 import io.github.sebytzr16.stockwidget.ui.components.AppIcon
 import io.github.sebytzr16.stockwidget.ui.components.SwitchRow
+import io.github.sebytzr16.stockwidget.ui.components.rememberAppHaptics
 import io.github.sebytzr16.stockwidget.ui.theme.LocalPalette
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -162,6 +164,7 @@ fun AlertSheet(
     // Sets the alert's snooze-until time (epoch millis); null when snoozing is not offered.
     onSnooze: ((Long) -> Unit)? = null,
 ) {
+    val haptics = rememberAppHaptics()
     val key = initial?.id
     val context = LocalContext.current
     val notificationsAllowed = remember(key) { Notifier.canNotify(context) }
@@ -285,9 +288,10 @@ fun AlertSheet(
         ladderFrom = ladderFrom, ladderTo = ladderTo, ladderStep = ladderStep,
     )
     val ladderLevels = if (kind == AlertKind.LADDER) AlertEngine.ladderLevels(ladderProbe) else null
+    var attemptedSave by rememberSaveable(key, kind) { mutableStateOf(false) }
     val ladderError = when {
         kind != AlertKind.LADDER -> null
-        ladderFromText.isBlank() || ladderToText.isBlank() || ladderStepText.isBlank() -> null
+        !attemptedSave && (ladderFromText.isBlank() || ladderToText.isBlank() || ladderStepText.isBlank()) -> null
         ladderFrom == null || ladderTo == null || ladderStep == null ||
             ladderFrom <= 0.0 || ladderTo <= 0.0 || ladderStep <= 0.0 -> stringResource(R.string.alert_error_ladder)
         ladderLevels == null -> stringResource(R.string.alert_error_ladder_levels, AlertEngine.LADDER_MAX_LEVELS)
@@ -300,30 +304,27 @@ fun AlertSheet(
     // Without a cached price there is nothing to compare against; only the value itself is checked.
     val error = when {
         !kindAvailable -> null
+        !attemptedSave && text.isBlank() && kind != AlertKind.LADDER -> null
         // Portfolio value thresholds have no live price to compare against here, so only the
         // value itself is validated; the same field checks apply as for a price alert.
         kind == AlertKind.ABOVE || kind == AlertKind.PORTFOLIO_ABOVE -> when {
-            text.isBlank() -> null
             value == null || value <= 0.0 -> stringResource(R.string.alert_error_number)
             !kind.isPortfolio && priceKnown && value <= q.price && !unchangedThreshold ->
                 stringResource(R.string.alert_error_above, q.displaySymbol)
             else -> null
         }
         kind == AlertKind.BELOW || kind == AlertKind.PORTFOLIO_BELOW -> when {
-            text.isBlank() -> null
             value == null || value <= 0.0 -> stringResource(R.string.alert_error_number)
             !kind.isPortfolio && priceKnown && value >= q.price && !unchangedThreshold ->
                 stringResource(R.string.alert_error_below, q.displaySymbol)
             else -> null
         }
         kind == AlertKind.MOVE || kind == AlertKind.PORTFOLIO_MOVE -> when {
-            text.isBlank() -> null
             value == null || value <= 0.0 -> stringResource(R.string.alert_error_number)
             value > 100.0 -> stringResource(R.string.alert_error_move)
             else -> null
         }
         kind == AlertKind.VOLUME_SPIKE -> when {
-            volumeText.isBlank() -> null
             volumeValue == null -> stringResource(R.string.alert_error_number)
             volumeValue < VOLUME_SPIKE_MIN || volumeValue > VOLUME_SPIKE_MAX ->
                 stringResource(
@@ -334,25 +335,21 @@ fun AlertSheet(
             else -> null
         }
         kind == AlertKind.PCT_PERIOD -> when {
-            text.isBlank() -> null
             value == null || value <= 0.0 -> stringResource(R.string.alert_error_number)
             value > 100.0 -> stringResource(R.string.alert_error_move)
             periodDays == null || periodDays !in 1..30 -> stringResource(R.string.alert_error_days)
             else -> null
         }
         kind == AlertKind.EARNINGS || kind == AlertKind.DIVIDEND -> when {
-            text.isBlank() -> null
             daysBefore == null || daysBefore !in 1..30 -> stringResource(R.string.alert_error_days)
             else -> null
         }
         kind == AlertKind.RSI_ABOVE || kind == AlertKind.RSI_BELOW -> when {
-            text.isBlank() -> null
             value == null || value < 1.0 || value > 99.0 -> stringResource(R.string.alert_error_rsi_level)
             else -> null
         }
         kind == AlertKind.TRAILING_STOP || kind == AlertKind.TRAILING_RISE ||
             kind == AlertKind.COST_GAIN || kind == AlertKind.COST_LOSS -> when {
-            text.isBlank() -> null
             value == null || value <= 0.0 -> stringResource(R.string.alert_error_number)
             value > 100.0 -> stringResource(R.string.alert_error_move)
             else -> null
@@ -376,7 +373,7 @@ fun AlertSheet(
             value != null && value > 0.0 && value <= 100.0
     }
 
-    Sheet(onDismiss) {
+    AlertEditorSheet(onDismiss) {
         SheetTitle(
             stringResource(if (initial == null) R.string.new_alert else R.string.edit_alert),
             when {
@@ -404,7 +401,7 @@ fun AlertSheet(
                     // No cached data means the option cannot be chosen, not a live alert that
                     // would silently never fire.
                     enabled = availableNow,
-                    onClick = { kind = option },
+                    onClick = { if (kind != option) haptics.tick(); kind = option },
                     label = { Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1) },
                     modifier = if (reason == null) Modifier else Modifier.semantics {
                         contentDescription = "$label. $reason"
@@ -513,7 +510,7 @@ fun AlertSheet(
                     SMA_DAY_CHOICES.forEach { days ->
                         FilterChip(
                             selected = smaDays == days,
-                            onClick = { smaDays = days },
+                            onClick = { if (smaDays != days) haptics.tick(); smaDays = days },
                             label = { Text(stringResource(R.string.sma_days_option, days)) },
                         )
                     }
@@ -695,14 +692,24 @@ fun AlertSheet(
                 }
             }
         }
-        Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.End) {
+        FlowRow(
+            Modifier.fillMaxWidth().padding(top = 16.dp),
+            horizontalArrangement = Arrangement.End,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
             if (onDelete != null && initial != null) {
-                TextButton(onClick = { confirmDelete = true }) { Text(stringResource(R.string.delete_alert)) }
-                Spacer(Modifier.weight(1f))
+                TextButton(onClick = { haptics.tap(); confirmDelete = true }) {
+                    Text(stringResource(R.string.delete_alert), color = MaterialTheme.colorScheme.error)
+                }
             }
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
             Button(
-                onClick = {
+                onClick = save@{
+                    if (!valid) {
+                        attemptedSave = true
+                        haptics.reject()
+                        return@save
+                    }
                     val days = when (kind) {
                         AlertKind.PCT_PERIOD -> periodDays ?: 0
                         AlertKind.EARNINGS, AlertKind.DIVIDEND -> daysBefore ?: 0
@@ -738,7 +745,7 @@ fun AlertSheet(
                     )
                     onSave(saved)
                 },
-                enabled = valid,
+                enabled = kindAvailable,
                 modifier = Modifier.padding(start = 8.dp),
             ) {
                 Text(stringResource(if (initial == null) R.string.create_alert else R.string.save))
@@ -751,11 +758,24 @@ fun AlertSheet(
             title = { Text(stringResource(R.string.delete_alert)) },
             text = { Text(stringResource(R.string.delete_alert_message, alertKindLabel(initial.kind))) },
             confirmButton = {
-                TextButton(onClick = { confirmDelete = false; onDelete() }) { Text(stringResource(R.string.delete_alert)) }
+                TextButton(onClick = { confirmDelete = false; onDelete() }) {
+                    Text(stringResource(R.string.delete_alert), color = MaterialTheme.colorScheme.error)
+                }
             },
             dismissButton = {
                 TextButton(onClick = { confirmDelete = false }) { Text(stringResource(R.string.cancel)) }
             },
+        )
+    }
+}
+
+@Composable
+private fun AlertEditorSheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    // Sheet supplies the side and bottom insets and keeps the scroll viewport above the IME.
+    Sheet(onDismiss) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = 24.dp),
+            content = content,
         )
     }
 }

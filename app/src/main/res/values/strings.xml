@@ -48,10 +48,9 @@
     <!-- Home session countdown -->
     <string name="countdown_hm">%1$dh %2$02dm</string>
     <string name="countdown_dh">%1$dd %2$dh</string>
-    <string name="session_closes_in">%1$s · closes in %2$s</string>
+    <string name="session_us_markets">US markets</string>
+    <string name="session_crypto">Crypto · open 24/7</string>
     <string name="session_opens_in">%1$s · opens in %2$s</string>
-    <string name="session_pre_opens_in">%1$s · pre-market · opens in %2$s</string>
-    <string name="session_post_closes_in">%1$s · after hours · closes in %2$s</string>
 
     <!-- Sorting -->
     <string name="sort_by">Sort: %1$s</string>
@@ -192,6 +191,15 @@
     <string name="day_low">Day low</string>
     <string name="day_change">Day change</string>
     <string name="day_swing">Day range</string>
+    <string name="perf_period_1w">1 week</string>
+    <string name="perf_period_1m">1 month</string>
+    <string name="perf_period_3m">3 months</string>
+    <string name="perf_period_ytd">Year to date</string>
+    <string name="perf_period_1y">1 year</string>
+    <string name="perf_up">%1$s, up %2$s</string>
+    <string name="perf_down">%1$s, down %2$s</string>
+    <string name="perf_flat">%1$s, unchanged</string>
+    <string name="perf_unavailable">%1$s, unavailable</string>
     <string name="stats_today">Today</string>
     <string name="stats_year">52 weeks</string>
     <string name="stats_trading">Trading</string>
@@ -448,7 +456,18 @@
     <string name="heatmap_scope_indices">Indices</string>
     <string name="heatmap_scope_sectors">Sectors</string>
     <string name="heatmap_empty">No symbols with prices to show yet.</string>
-    <string name="heatmap_hint">Cells are equal-sized and coloured by today\'s move. A dash means no cached price.</string>
+    <string name="heatmap_hint">Each symbol has equal weight. Color shows today\'s move. A dash means no change data.</string>
+    <string name="heatmap_indices_hint">Each index has equal weight. Color shows today\'s move. A dash means no change data.</string>
+    <string name="heatmap_sectors_hint">Each sector ETF has equal weight. Color shows today\'s move. A dash means no change data.</string>
+    <string name="heatmap_legend_down">−3%</string>
+    <string name="heatmap_legend_up">+3%</string>
+    <string name="feed_filter_empty_help">Choose a different category or clear a ticker filter.</string>
+    <string name="transactions_empty_help">Try clearing a filter or add a transaction to start tracking activity.</string>
+    <string name="indices_empty_title">No indices selected</string>
+    <string name="indices_empty_help">Add a popular index or search for a ticker above.</string>
+    <string name="heatmap_empty_help">Choose another list or refresh quotes to populate the tiles.</string>
+    <string name="csv_empty_title">No transaction rows found</string>
+    <string name="csv_empty_help">Check that the file includes transaction data and the selected columns are mapped correctly.</string>
     <string name="heatmap_tile_description">%1$s, %2$s today</string>
     <string name="heatmap_more">More</string>
 
@@ -504,9 +523,11 @@
     <string name="movers_disclaimer">Trending is provider-defined, not a recommendation</string>
     <string name="movers_next_category">Show the next movers category</string>
     <string name="movers_categories">Categories</string>
+    <string name="movers_switch_to">Switch to %1$s</string>
     <string name="movers_none">None</string>
+    <string name="movers_categories_summary">Choose which lists to show\n%1$s</string>
     <string name="movers_hint">A slim strip below your watchlist</string>
-    <string name="movers_categories_hint">Pick the lists the strip can show; tap its label to switch</string>
+    <string name="movers_categories_hint">Use the down arrow to choose lists and the swap arrows to cycle through them.</string>
 
     <!-- Settings -->
     <string name="group_appearance">Appearance</string>
@@ -520,8 +541,10 @@
     <string name="pure_black_hint">In dark theme, for OLED screens</string>
     <string name="wallpaper_colors">Wallpaper colors</string>
     <string name="wallpaper_colors_hint">Use your wallpaper\'s accent in the app and widgets</string>
+    <string name="haptic_feedback">Haptic feedback</string>
+    <string name="haptic_feedback_hint">Feel taps, chart movements and confirmations when system vibration is on</string>
     <string name="group_market">Market data</string>
-    <string name="group_movers">Market movers</string>
+    <string name="group_movers">Tickers and movers</string>
     <string name="home_currency">Home currency</string>
     <string name="home_currency_hint">Portfolio totals are converted to it</string>
     <string name="indices">Indices</string>
@@ -536,7 +559,7 @@
         <item quantity="other">%d selected indices</item>
     </plurals>
     <string name="index_ticker">Scrolling index ticker</string>
-    <string name="index_ticker_hint">Automatically scrolls the index cards above your list</string>
+    <string name="index_ticker_hint">Automatically scrolls index cards on Home and watchlist chips in News</string>
     <string name="ticker_speed">Scrolling speed</string>
     <string name="ticker_speed_slow">Slow</string>
     <string name="ticker_speed_normal">Normal</string>
@@ -627,7 +650,6 @@
     <string name="portfolio_performance">Performance</string>
     <string name="portfolio_twr">TWR</string>
     <string name="portfolio_xirr">XIRR</string>
-    <string name="portfolio_return_unavailable">-</string>
     <string name="portfolio_return_insufficient_history">Not enough history</string>
     <string name="portfolio_return_missing_flows">Missing cash flow data</string>
     <string name="portfolio_return_no_solution">Can’t calculate return</string>
@@ -1354,7 +1376,7 @@
 
     <!-- Watchlist secondary column -->
     <string name="watch_column_title">Row metric</string>
-    <string name="watch_column_hint">Shown under each price. Values come from cached data; missing figures show as “—”.</string>
+    <string name="watch_column_hint">Shown below each watchlist price. A dash means no cached value.</string>
     <string name="watch_column_day_change">Day change</string>
     <string name="watch_column_market_cap">Market cap</string>
     <string name="watch_column_pe">P/E</string>
@@ -1396,4 +1418,13 @@
     <string name="fund_eps_estimate_short">Est.</string>
     <string name="fund_eps_surprise">Surprise</string>
     <string name="fund_earnings_note">Estimates are consensus figures from Yahoo; actual results follow the report.</string>
+    <string name="portfolio_return_out_of_range">Out of range</string>
+    <string name="portfolio_return_total_loss">Total loss</string>
+    <string name="portfolio_building_history">Building history: more detail after a few days</string>
+    <string name="portfolio_show_all">Show all</string>
+    <string name="portfolio_show_less">Show less</string>
+    <string name="alert_target_reached">Reached</string>
+    <string name="portfolio_alert_distance">%1$s away</string>
+    <string name="portfolio_alert_help">Set a value or daily change to watch.</string>
+    <string name="alert_history_help">Triggered alerts will appear here.</string>
 </resources>

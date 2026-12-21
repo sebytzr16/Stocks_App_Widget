@@ -236,6 +236,16 @@ class CodecTest {
     }
 
     @Test
+    fun hapticsDefaultOnAndRoundTripBothChoices() {
+        assertTrue(Settings().hapticsEnabled)
+        assertTrue(Codec.decodeUser("""{"settings":{"theme":"DARK"}}""").settings.hapticsEnabled)
+        for (enabled in listOf(false, true)) {
+            val user = UserData(settings = Settings(hapticsEnabled = enabled))
+            assertEquals(enabled, Codec.decodeUser(Codec.encodeUser(user)).settings.hapticsEnabled)
+        }
+    }
+
+    @Test
     fun missingTickerSettingsUseDefaults() {
         val decoded = Codec.decodeUser("""{"settings":{"theme":"DARK"}}""")
         assertEquals(Settings.DEFAULT_INDICES, decoded.settings.indices)

@@ -114,7 +114,7 @@ private fun LibraryRow(entry: LicenseEntry, onClick: () -> Unit) {
 @Composable
 private fun LicenseRow(name: String, detail: String, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 40.dp)
+        Modifier.fillMaxWidth().clickable(onClick = onClick).heightIn(min = 48.dp)
             .padding(horizontal = 16.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),

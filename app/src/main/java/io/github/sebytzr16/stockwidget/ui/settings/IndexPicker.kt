@@ -143,7 +143,7 @@ fun IndexPickerDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.default_indices)) },
+        title = { Text(stringResource(R.string.default_indices), style = MaterialTheme.typography.titleMedium) },
         text = {
             Column {
                 Text(
@@ -189,6 +189,21 @@ fun IndexPickerDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
                 )
+                if (picked.isEmpty()) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(vertical = 20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        AppIcon(R.drawable.ic_search, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(stringResource(R.string.indices_empty_title), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+                        Text(
+                            stringResource(R.string.indices_empty_help),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        )
+                    }
+                }
                 LazyColumn(state = listState, modifier = Modifier.heightIn(max = 320.dp)) {
                     items(picked, key = { it }) { symbol ->
                         val isDragging = symbol == dragging
@@ -279,7 +294,7 @@ private fun PickerRow(
         color = if (dragging) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceContainer,
         shadowElevation = if (dragging) 8.dp else 0.dp,
     ) {
-        Row(Modifier.heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
                 handle.size(44.dp, 40.dp).semantics {
                     contentDescription = dragDescription
@@ -294,7 +309,7 @@ private fun PickerRow(
             }
             Row(
                 Modifier.weight(1f)
-                    .heightIn(min = 40.dp)
+                    .heightIn(min = 48.dp)
                     .pointerInput(symbol) { detectTapGestures(onLongPress = { onRemove() }) },
                 verticalAlignment = Alignment.CenterVertically,
             ) {

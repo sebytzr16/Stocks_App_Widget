@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.2.0 — 2026-12-20
+
+- Live prices: faster quote refresh within Yahoo's limits, prices update in place, and a market open/close countdown.
+- Smoother app everywhere: 120 Hz where the screen supports it, rolling numbers, an animated allocation donut, gentle screen transitions, and charts that animate when you switch ranges.
+- Haptic feedback on taps, toggles and chart scrubbing, with an option to turn it off.
+- Home: the portfolio card shows the value with a line chart beside it that widens or narrows to fit the amount, plus Today and Total return; watchlist rows show the day change in dollars and a coloured percent pill.
+- Market movers bar: a switch button to flip between gainers, losers and most active, with a subtle animation; mover chips have a faint outline.
+- Stock detail: a clearer 1W / 1M / 3M / YTD / 1Y performance strip (tap a period to open that chart range), compact key statistics with section headings, and range chips that fit on one row.
+- News feed: your watchlist chips scroll like the index ticker, at the same speed, with coloured percent pills.
+- Portfolio: performance chart with markers, Today and Total return side by side, holding contributions, clearer return labels when there is not enough history yet, and a cleaner alerts card.
+- Alerts: alerts already reached are marked as reached; editing and deleting are clearer and work better with screen readers.
+- Light theme: white cards with outlines; dark theme: outlines on pure black.
+- Security and reliability hardening, and many small layout fixes.
+- Existing data and widgets are kept.
+
 ## 2.1.0 — 2026-12-03
 
 - Alerts can be edited after they are created, can fire once and then switch themselves off, and can be set as a ladder of rising or falling levels.
