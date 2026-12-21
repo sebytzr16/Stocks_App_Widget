@@ -658,7 +658,7 @@ private fun LiveIndicator(stamp: Long) {
         )
     }
     // Resolve the hour cycle and locale at call time so the 12/24-hour setting and locale changes show.
-    val locale = context.resources.configuration.locales[0]
+    val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
     val hour24 = DateFormat.is24HourFormat(context)
     val time = remember(stamp, locale, hour24) {
         val pattern = if (hour24) "HH:mm:ss" else "h:mm:ss a"
