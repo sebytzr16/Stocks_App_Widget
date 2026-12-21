@@ -26,7 +26,7 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - uses: gradle/actions/setup-gradle@v5
+      - uses: gradle/actions/setup-gradle@v6
 
       # The release build is unsigned here; it checks R8 and the release lint checks.
       - name: Unit tests, lint, coverage, debug and release builds
